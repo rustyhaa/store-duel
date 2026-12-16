@@ -35,11 +35,15 @@ var GAME = (function () {
     { t: 900, text: '내일 아침엔 물건이 들어와요. 검수를 안 하면 안 온 물건 값도 그대로 내요.' }
   ];
 
-  var cv, ctx, dpr = 1, scale = 1, offX = 0, offY = 0;
+  var cv, ctx, dpr = 1, scale = 1, offX = 0, offY = 0, CW = 0, CH = 0;
+  // 휴대폰(가로) 배치: 논리 화면 960×440, 매장은 0.48배로 왼쪽에, 오른쪽은 탭 패널
+  var MOB = false, PORTRAIT = false, XF = null, FS = 1;
+  var MW = 960, MH = 440, MK = 0.48, MSX = 8, MSY = 60, MRX = 576, MRW = 376;
   var S = {
     scene: 'start', speed: 1, world: null, seed: null, sel: null, drag: null, mouse: { x: -1, y: -1 },
     hits: [], popups: [], ticker: [], tick: null, evIdx: 0, realT: 0, banner: null, hint: null,
-    orderArr: null, flash: null, copied: 0, records: {}, resultCache: null, lastPrio: null
+    orderArr: null, flash: null, copied: 0, records: {}, resultCache: null, lastPrio: null,
+    tab: 'staff', ocat: 0, resTab: 'review', touchAt: -9, lastTap: null
   };
 
   // ---------- 그리기 도구 ----------
@@ -60,8 +64,11 @@ var GAME = (function () {
     if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw || 2; ctx.stroke(); }
   }
   function card(x, y, w, h, fill) { rr(x, y, w, h, 12, fill || COL.panel, COL.ink, 2.5); }
-  function hit(x, y, w, h, fn, extra) { var o = { x: x, y: y, w: w, h: h, fn: fn }; if (extra) for (var k in extra) o[k] = extra[k]; S.hits.push(o); return o; }
-  function over(x, y, w, h) { var m = S.mouse; return m.x >= x && m.x < x + w && m.y >= y && m.y < y + h; }
+  function hit(x, y, w, h, fn, extra) {
+    if (XF) { x = x * XF.k + XF.dx; y = y * XF.k + XF.dy; w *= XF.k; h *= XF.k; }
+    var o = { x: x, y: y, w: w, h: h, fn: fn }; if (extra) for (var k in extra) o[k] = extra[k]; S.hits.push(o); return o; }
+  function mpos(pt) { var m = pt || S.mouse; return XF ? { x: (m.x - XF.dx) / XF.k, y: (m.y - XF.dy) / XF.k } : m; }
+  function over(x, y, w, h) { var m = mpos(); return m.x >= x && m.x < x + w && m.y >= y && m.y < y + h; }
   function button(label, x, y, w, h, fn, style) {
     style = style || {};
     var hov = over(x, y, w, h) && !style.disabled;
@@ -153,13 +160,13 @@ var GAME = (function () {
   }
   function popupAt(x, y, text, sub, kind) {
     S.popups.push({ x: x, y: y, text: text, sub: sub, kind: kind, at: S.realT, until: S.realT + 4.5 });
-    if (S.popups.length > 3) S.popups.shift();
+    if (S.popups.length > (MOB ? 2 : 3)) S.popups.shift();
   }
 
   // ---------- 시간 ----------
   function advance(sec) {
     S.realT += sec;
-    if (S.scene !== 'play' || !S.speed) return;
+    if (S.scene !== 'play' || !S.speed || (MOB && PORTRAIT)) return;
     var w = S.world;
     var gm = sec * C.DAY_MIN / C.REAL_SEC_PER_DAY * S.speed;
     while (gm > 0 && !w.dayOver) { var st = Math.min(0.5, gm); w.tick(st); gm -= st; }
@@ -194,6 +201,7 @@ var GAME = (function () {
     S.hits = [];
     ctx.setTransform(dpr * scale, 0, 0, dpr * scale, dpr * offX, dpr * offY);
     ctx.imageSmoothingEnabled = false;
+    if (MOB) { renderMob(); return; }
     ctx.fillStyle = COL.bg; ctx.fillRect(0, 0, W, H);
     if (S.scene === 'start') { drawStart(); return; }
     drawTop(); drawHint(); drawStore(); drawStaffPanel(); drawScore(); drawOrderCard(); drawInvest(); drawTicker();
@@ -203,7 +211,10 @@ var GAME = (function () {
     else if (S.scene === 'result') { S.hits = []; dim(); drawResult(); }
     else if (S.speed === 0) drawPaused();
   }
-  function dim() { ctx.fillStyle = 'rgba(52,46,50,0.45)'; ctx.fillRect(0, 0, W, H); }
+  function dim() {
+    ctx.fillStyle = 'rgba(52,46,50,0.45)';
+    if (MOB) ctx.fillRect(-offX / scale - 2, -offY / scale - 2, CW / scale + 4, CH / scale + 4); else ctx.fillRect(0, 0, W, H);
+  }
 
   function drawTop() {
     var w = S.world, y = 16, h = 56;
@@ -289,12 +300,12 @@ var GAME = (function () {
     L.registers.forEach(function (R, r) {
       rr(tx(R.x) - 14, ty(9.05) - 10, 28, 20, 3, COL.panel, COL.ink, 2);
       var manned = me.staff.some(function (s) { return s.task === 'counter' && s.reg === r && s.state === 'work'; });
-      if (!manned) txt('빈 계산대', tx(R.x), ty(9.85), 12, false, COL.sub, 'center');
+      if (!manned) txt('빈 계산대', tx(R.x), ty(9.85) + (FS - 1) * 8, 12 * FS, false, COL.sub, 'center');
     });
     if (me.kiosk) {
       rr(tx(L.kiosk.x) - 16, ty(9.0), 32, 0.62 * T, 4, COL.panel, COL.ink, 2);
       ctx.fillStyle = COL.green; ctx.fillRect(tx(L.kiosk.x) - 9, ty(9.0) + 6, 18, 12);
-      txt('키오스크', tx(L.kiosk.x), ty(9.0) - 4, 12, false, COL.sub, 'center');
+      txt('키오스크', tx(L.kiosk.x), ty(9.0) - 4, 12 * FS, false, COL.sub, 'center');
     }
     // 줄 서는 자리
     ctx.strokeStyle = COL.faint; ctx.setLineDash([4, 6]); ctx.lineWidth = 2;
@@ -315,7 +326,7 @@ var GAME = (function () {
     drawPopups();
     drawSlotTooltip();
     // 하루 시작 배너
-    if (S.banner && S.realT < S.banner.until) {
+    if (!MOB && S.banner && S.realT < S.banner.until) {
       var a = Math.min(1, (S.banner.until - S.realT) / 0.4);
       ctx.globalAlpha = a;
       var bw = 340, bx = OX + SW / 2 - bw / 2, by = OY + SH / 2 - 60;
@@ -327,9 +338,9 @@ var GAME = (function () {
     }
   }
   function chip(s, x, y, fill, color) {
-    var wd = tw(s, 13, true) + 16;
-    rr(x, y, wd, 22, 7, fill || COL.panel, color || COL.ink, 1.5);
-    txt(s, x + 8, y + 16, 13, true, color || COL.ink);
+    var f = FS, wd = tw(s, 13 * f, true) + 16 * f;
+    rr(x, y, wd, 22 * f, 7 * f, fill || COL.panel, color || COL.ink, 1.5 * f);
+    txt(s, x + 8 * f, y + 16 * f, 13 * f, true, color || COL.ink);
     return wd;
   }
   function drawBackStock() {
@@ -341,14 +352,14 @@ var GAME = (function () {
       rr(cx, cy, 30, 24, 3, COL.box, COL.ink, 1.5);
       ctx.fillStyle = 'rgba(52,46,50,0.25)'; ctx.fillRect(cx + 12, cy, 6, 24);
     }
-    txt('창고 상자 ' + crates + '개', tx(0.3), ty(4.8), 12, false, COL.sub);
+    txt('창고 상자 ' + crates + '개', tx(0.3), ty(4.8), 12 * FS, false, COL.sub);
   }
   function drawDock() {
     var me = S.world.me, left = me.deliv.filter(function (l) { return !l.checked; }).length;
     if (!left) return;
     var x = tx(0.25), y = ty(6.35);
     for (var k = 0; k < Math.min(6, Math.ceil(left / 4)); k++) rr(x + (k % 3) * 26, y + Math.floor(k / 3) * 20, 22, 18, 3, COL.box, COL.ink, 1.5);
-    chip('검수 전 ' + left + '줄', tx(0.25), ty(7.25), COL.panel);
+    chip('검수 전 ' + left + '줄', tx(0.25), ty(7.25) - (FS - 1) * 14, COL.panel);
   }
   function catName(id) { return CATS[CAT_IDX[id]].name; }
   function drawShelf(cat) {
@@ -363,11 +374,11 @@ var GAME = (function () {
     BY_CAT[CAT_IDX[cat]].forEach(function (p) { drawSlot(p); });
     if (prio) rr(x - 4, y - 4, wd + 8, ht + 8, 7, null, COL.ink, 2), ctx.setLineDash([]);
     // 이름표
-    var label = catName(cat) + (prio ? ' · 실사 먼저' : '');
-    if (sh.kind === 'wall') chip(label, x - tw(label, 13, true) - 22, y - 24, COL.panel);
+    var label = (MOB ? catName(cat).split('·')[0] : catName(cat)) + (prio ? ' · 실사 먼저' : '');
+    if (sh.kind === 'wall') chip(label, x - tw(label, 13 * FS, true) - 22, y - 24 * FS, COL.panel);
     else if (sh.down) chip(label, x + 2, y + ht + 4, COL.panel);
     else if (sh.y === 0) chip(label, x + 2, y + ht + 3, COL.panel);
-    else chip(label, x + 2, y - 26, COL.panel);
+    else chip(label, x + 2, y - 26 * FS, COL.panel);
   }
   function drawSlot(p) {
     var me = S.world.me, v = me.inv[p.idx], d = S.world.day, s = p.slot;
@@ -394,10 +405,10 @@ var GAME = (function () {
       if (v.ledger > 0) {
         var lab = '장부 ' + v.ledger;
         var lx = tx(s.x + s.w / 2), ly = s.vertical ? ty(s.y + s.h / 2) + 5 : ty(s.y) + T / 2 + 5;
-        var lw = tw(lab, 12, true) + 8;
+        var lw = tw(lab, 12 * FS, true) + 8 * FS;
         if (s.vertical) lx = tx(s.x) - lw / 2 - 4;
-        rr(lx - lw / 2, ly - 13, lw, 18, 4, COL.panel, COL.red, 1.5);
-        txt(lab, lx, ly + 1, 12, true, COL.red, 'center');
+        rr(lx - lw / 2, ly - 13 * FS, lw, 18 * FS, 4, COL.panel, COL.red, 1.5 * FS);
+        txt(lab, lx, ly + 1 + (FS - 1) * 4, 12 * FS, true, COL.red, 'center');
       }
     }
     // 마우스: 매대 누르면 그 줄부터 실사
@@ -410,27 +421,31 @@ var GAME = (function () {
     var counting = me.staff.some(function (s) { return s.task === 'count'; });
     say(catName(cat) + ' 줄부터 실사해요.' + (counting ? '' : ' 실사 칸에 직원을 놓으면 시작해요.'), 'info');
   }
-  function slotUnderMouse() {
-    for (var k = S.hits.length - 1; k >= 0; k--) { var h = S.hits[k]; if (h.slot != null && over(h.x, h.y, h.w, h.h)) return h.slot; }
+  function slotUnderMouse(m) {
+    for (var k = S.hits.length - 1; k >= 0; k--) { var h = S.hits[k]; if (h.slot != null && m.x >= h.x && m.x < h.x + h.w && m.y >= h.y && m.y < h.y + h.h) return h.slot; }
     return null;
   }
   function drawSlotTooltip() {
     if (S.drag && S.drag.moved) return;
-    var i = slotUnderMouse(); if (i == null) return;
+    var pt = MOB ? S.lastTap : S.mouse;
+    if (!pt || (MOB && S.realT - S.touchAt > 2.5)) return;
+    var i = slotUnderMouse(pt); if (i == null) return;
+    var mp = mpos(pt), f = MOB ? 2.6 : 1;
     var p = P[i], me = S.world.me, v = me.inv[i], d = S.world.day;
     var alive = me.alive(v.shelf), dead = v.shelf.length - alive;
     var lines = [['장부(시스템)', v.ledger + '개'], ['매대에 보이는 것', alive + '개'], ['오늘 판매', (me.sales[i][d] || 0) + '개']];
     if (dead) lines.push(['유통기한 지남', dead + '개']);
-    var wd = 250, ht = 50 + lines.length * 22 + 26;
-    var x = Math.min(S.mouse.x + 16, OX + SW - wd - 4), y = Math.min(S.mouse.y + 16, OY + SH - ht - 4);
+    var wd = 250 * f, ht = (50 + lines.length * 22 + 26) * f;
+    var x = Math.max(OX + 4, Math.min(mp.x + 16, OX + SW - wd - 4)), y = Math.max(OY + 4, Math.min(mp.y + 16, OY + SH - ht - 4));
+    if (MOB && mp.y + 16 + ht > OY + SH) y = Math.max(OY + 4, mp.y - ht - 30);
     card(x, y, wd, ht);
-    txt(p.name, x + 14, y + 28, 16, true);
+    txt(p.name, x + 14 * f, y + 28 * f, 16 * f, true);
     lines.forEach(function (l, k) {
       var red = (k === 1 && alive === 0) || (k === 3);
-      txt(l[0], x + 14, y + 54 + k * 22, 14, false, COL.sub);
-      txt(l[1], x + wd - 14, y + 54 + k * 22, 14, true, red ? COL.red : COL.ink, 'right');
+      txt(l[0], x + 14 * f, y + (54 + k * 22) * f, 14 * f, false, COL.sub);
+      txt(l[1], x + wd - 14 * f, y + (54 + k * 22) * f, 14 * f, true, red ? COL.red : COL.ink, 'right');
     });
-    txt('누르면 ' + catName(p.category) + ' 줄부터 실사', x + 14, y + ht - 12, 12, false, COL.sub);
+    txt((MOB ? '눌렀어요. ' : '누르면 ') + catName(p.category) + ' 줄부터 실사', x + 14 * f, y + ht - 12 * f, 12 * f, false, COL.sub);
   }
 
   // ---------- 사람 ----------
@@ -453,7 +468,7 @@ var GAME = (function () {
       if (e.staff) {
         if (o.carry && o.carry.length) { rr(px + 6, py - 26, 20, 16, 2, COL.box, COL.ink, 1.5); }
         if (S.sel === o) { ctx.strokeStyle = COL.green; ctx.lineWidth = 3; ctx.beginPath(); ctx.ellipse(px, py + 2, 22, 8, 0, 0, Math.PI * 2); ctx.stroke(); }
-        hit(px - 22, py - 56, 44, 58, null, { staff: o });
+        if (MOB) hit(px - 36, py - 72, 72, 84, null, { staff: o }); else hit(px - 22, py - 56, 44, 58, null, { staff: o });
       }
       ctx.globalAlpha = 1;
     });
@@ -463,11 +478,11 @@ var GAME = (function () {
     me.customers.concat(me.staff).forEach(function (o) {
       if (!o.bubble) return;
       var b = o.bubble, red = b.bad && !/줄이/.test(b.text);
-      var px = tx(o.x), py = ty(o.y) - 64;
-      var wd = tw(b.text, 13, false) + 16;
+      var f = MOB ? 2.2 : 1, px = tx(o.x), py = ty(o.y) - 64;
+      var wd = tw(b.text, 13 * f, false) + 16 * f;
       var bx = Math.max(OX + 2, Math.min(OX + SW - wd - 2, px - wd / 2));
-      rr(bx, py - 22, wd, 24, 8, COL.panel, red ? COL.red : COL.ink, 1.5);
-      txt(b.text, bx + 8, py - 5, 13, false, red ? COL.red : COL.ink);
+      rr(bx, py - 22 * f, wd, 24 * f, 8, COL.panel, red ? COL.red : COL.ink, 1.5 * f);
+      txt(b.text, bx + 8 * f, py - 5 * f, 13 * f, false, red ? COL.red : COL.ink);
     });
   }
   function drawPopups() {
@@ -475,11 +490,12 @@ var GAME = (function () {
     S.popups.forEach(function (p) {
       var a = Math.min(1, (p.until - S.realT) / 0.5), rise = Math.min(1, (S.realT - p.at) / 0.25);
       ctx.globalAlpha = a;
-      var wd = Math.max(tw(p.text, 24, true), tw(p.sub, 14, false)) + 36, ht = 74;
+      var f = MOB ? 1.6 : 1;
+      var wd = Math.max(tw(p.text, 24 * f, true), tw(p.sub, 14 * f, false)) + 36 * f, ht = 74 * f;
       var x = Math.max(OX + 4, Math.min(OX + SW - wd - 4, p.x - wd / 2)), y = Math.max(OY + 4, p.y - ht - 18 - 10 * rise);
-      rr(x, y, wd, ht, 10, COL.panel, COL.red, 3);
-      txt(p.text, x + wd / 2, y + 34, 24, true, COL.red, 'center');
-      txt(p.sub, x + wd / 2, y + 58, 14, false, COL.sub, 'center');
+      rr(x, y, wd, ht, 10 * f, COL.panel, COL.red, 3 * f);
+      txt(p.text, x + wd / 2, y + 34 * f, 24 * f, true, COL.red, 'center');
+      txt(p.sub, x + wd / 2, y + 58 * f, 14 * f, false, COL.sub, 'center');
       ctx.globalAlpha = 1;
     });
   }
@@ -550,7 +566,7 @@ var GAME = (function () {
   }
   function drawDragGhost() {
     var s = S.drag.s;
-    draw(SPR.char(staffKind(s), 1, 0, 3), S.mouse.x - 24, S.mouse.y - 40);
+    draw(SPR.char(staffKind(s), 1, 0, 3), S.mouse.x - 24, S.mouse.y - (MOB ? 86 : 40));
   }
 
   // ---------- 점수판(AI는 숫자만) ----------
@@ -628,6 +644,8 @@ var GAME = (function () {
     var arr = S.world.me.orderDay();
     if (arr == null) { say('남은 발주가 없어요.', 'info'); return; }
     S.orderArr = arr; S.orderFrom = S.scene; S.scene = 'order';
+    var top = weatherRows(arr, 1)[0];
+    if (top) S.ocat = CAT_IDX[P[top.i].category];
   }
 
   // ---------- 투자 ----------
@@ -878,11 +896,11 @@ var GAME = (function () {
     var me = S.world.me, p = P[sku];
     rr(x, y, wd, h, 10, COL.panel, COL.line, 2);
     txt('장부 vs 매대 · ' + p.name, x + 18, y + 30, 17, true);
-    var gx = x + 50, gy = y + 54, gw = wd - 74, gh = h - 96;
-    var lgx = x + wd - 420;
-    rr(lgx, y + 22, 14, 4, 2, COL.ink); txt('장부', lgx + 20, y + 29, 13, false);
-    rr(lgx + 64, y + 22, 14, 4, 2, COL.green); txt('매대', lgx + 84, y + 29, 13, false);
-    rr(lgx + 130, y + 18, 14, 12, 2, 'rgba(217,71,79,0.30)'); txt('장부엔 있는데 매대가 빈 시간', lgx + 150, y + 29, 13, false, COL.red);
+    var top = MOB ? 84 : 54, gx = x + 50, gy = y + top, gw = wd - 74, gh = h - top - 42;
+    var lgx = MOB ? x + 18 : x + wd - 420, ly = MOB ? y + 30 : y, ls = MOB ? 15 : 13;
+    rr(lgx, ly + 22, 14, 4, 2, COL.ink); txt('장부', lgx + 20, ly + 29, ls, false);
+    rr(lgx + 64, ly + 22, 14, 4, 2, COL.green); txt('매대', lgx + 84, ly + 29, ls, false);
+    rr(lgx + 130, ly + 18, 14, 12, 2, 'rgba(217,71,79,0.30)'); txt('장부엔 있는데 매대가 빈 시간', lgx + 150, ly + 29, ls, false, COL.red);
     var tr = me.track, maxV = 4;
     tr.forEach(function (t) { maxV = Math.max(maxV, t.inv[sku][0], t.inv[sku][1]); });
     function X(t) { return gx + (t.day * C.DAY_MIN + (t.t - C.OPEN)) / (C.DAYS * C.DAY_MIN) * gw; }
@@ -890,7 +908,7 @@ var GAME = (function () {
     for (var d = 0; d <= C.DAYS; d++) {
       var lx = gx + d / C.DAYS * gw;
       ctx.fillStyle = COL.line; ctx.fillRect(lx, gy, 1, gh);
-      if (d < C.DAYS) txt((d + 1) + '일', lx + gw / C.DAYS / 2, gy + gh + 22, 13, false, COL.sub, 'center');
+      if (d < C.DAYS) txt((d + 1) + '일', lx + gw / C.DAYS / 2, gy + gh + 22, MOB ? 15 : 13, false, COL.sub, 'center');
     }
     txt(String(maxV), gx - 10, gy + 6, 12, false, COL.sub, 'right');
     txt('0', gx - 10, gy + gh + 4, 12, false, COL.sub, 'right');
@@ -980,6 +998,415 @@ var GAME = (function () {
     return S.fc.list;
   }
 
+
+  // =====================================================================
+  // 휴대폰 가로 배치 (960×440). 매장을 가장 크게, 나머지는 오른쪽 탭으로.
+  // 글씨는 16 이상(휴대폰에서 14px쯤), 누르는 곳은 50 이상(44px쯤).
+  // =====================================================================
+  function fitTxt(s, x, y, maxW, size, bold, color, align, minSize) {
+    var sz = size, mn = minSize || 14;
+    while (sz > mn && tw(s, sz, bold) > maxW) sz--;
+    if (tw(s, sz, bold) > maxW) { while (s.length > 1 && tw(s + '…', sz, bold) > maxW) s = s.slice(0, -1); s += '…'; }
+    txt(s, x, y, sz, bold, color, align);
+  }
+  function renderMob() {
+    ctx.fillStyle = COL.bg; ctx.fillRect(-offX / scale - 2, -offY / scale - 2, CW / scale + 4, CH / scale + 4);
+    if (PORTRAIT) { drawRotate(); return; }
+    if (S.scene === 'start') { mStart(); return; }
+    mTop(); mStore(); mHint(); mPanel(); mTicker();
+    if (S.drag && S.drag.moved) drawDragGhost();
+    if (S.scene === 'order') { S.hits = []; dim(); mOrder(); }
+    else if (S.scene === 'dayEnd') { S.hits = []; dim(); mDayEnd(); }
+    else if (S.scene === 'result') { S.hits = []; dim(); mResult(); }
+    else if (S.speed === 0) mPaused();
+  }
+  function drawRotate() {
+    var cx = W / 2;
+    rr(cx - 95, 60, 190, 46, 10, COL.ink);
+    txt('STORE DUEL', cx, 91, 22, true, '#FFFDF8', 'center');
+    // 세로 폰 → 가로 폰
+    rr(cx - 120, 220, 84, 140, 14, COL.panel, COL.faint, 3);
+    rr(cx - 10, 268, 140, 84, 14, COL.greenSoft, COL.green, 4);
+    ctx.fillStyle = COL.green; ctx.fillRect(cx + 110, 302, 6, 16);
+    ctx.strokeStyle = COL.ink; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(cx - 20, 240, 44, Math.PI * 1.15, Math.PI * 1.75); ctx.stroke();
+    var ax = cx - 20 + 44 * Math.cos(Math.PI * 1.75), ay = 240 + 44 * Math.sin(Math.PI * 1.75);
+    ctx.fillStyle = COL.ink; ctx.beginPath(); ctx.moveTo(ax + 10, ay + 4); ctx.lineTo(ax - 8, ay - 6); ctx.lineTo(ax - 2, ay + 14); ctx.closePath(); ctx.fill();
+    txt('가로로 돌려 주세요', cx, 450, 30, true, COL.ink, 'center');
+    txt('STORE DUEL은 가로 화면에서 해요.', cx, 492, 18, false, COL.sub, 'center');
+    txt('돌리는 동안 게임 시간은 멈춰 있어요.', cx, 522, 18, false, COL.sub, 'center');
+  }
+  function mTop() {
+    var w = S.world, y = 6, h = 48, today = w.weather.actual[w.day];
+    card(8, y, 178, h);
+    txt((w.day + 1) + '일째 · ' + wday(w.day), 20, y + 31, 16, true);
+    txt(SD.fmtTime(w.t), 174, y + 32, 22, true, COL.ink, 'right');
+    card(192, y, 104, h);
+    draw(SPR.weather(today, 2), 200, y + 8);
+    txt(WNAME[today], 240, y + 31, 16, true);
+    [['❚❚', 0], ['1x', 1], ['2x', 2]].forEach(function (b, k) {
+      var on = S.speed === b[1];
+      button(b[0], 302 + k * 58, y, 52, h, function () { setSpeed(b[1]); },
+        { fill: on ? COL.green : COL.panel, color: on ? '#FFFDF8' : COL.ink, size: b[1] === 0 ? 16 : 18 });
+    });
+    var ox = 478, ow = 196;
+    card(ox, y, ow, h);
+    var arr = w.me.orderDay(), left = w.t < C.CUTOFF ? C.CUTOFF - w.t : null;
+    var red = left != null && left < 60;
+    fitTxt(arr == null ? '남은 발주 없음' : left != null ? '발주 마감 ' + fmtDur(left) : '오늘 발주는 마감', ox + 12, y + 26, ow - 24, 16, true, red ? COL.red : COL.ink);
+    var frac = left != null ? 1 - left / (C.CUTOFF - C.OPEN) : 1;
+    rr(ox + 12, y + 34, ow - 24, 7, 3.5, '#ECE7E0');
+    rr(ox + 12, y + 34, Math.max(8, (ow - 24) * frac), 7, 3.5, red ? COL.red : COL.fixture);
+    var cash = C.START_CASH + w.me.totalProfit();
+    rr(680, y, 272, h, 12, COL.yellowSoft, COL.ink, 2.5);
+    draw(SPR.coin(2), 692, y + 12);
+    txt('현금', 728, y + 30, 16, false, COL.sub);
+    txt('₩' + won(cash), 940, y + 33, 22, true, COL.ink, 'right');
+  }
+  function mStore() {
+    var k = MK, dx = MSX - (OX - 6) * k, dy = MSY - (OY - 14) * k;
+    ctx.save(); ctx.translate(dx, dy); ctx.scale(k, k);
+    ctx.beginPath(); ctx.rect(OX - 6, OY - 14, SW + 12, SH + 20); ctx.clip();
+    XF = { k: k, dx: dx, dy: dy }; FS = 1.9;
+    try { drawStore(); } finally { ctx.restore(); XF = null; FS = 1; }
+    if (S.banner && S.realT < S.banner.until) {
+      var a = Math.min(1, (S.banner.until - S.realT) / 0.4);
+      ctx.globalAlpha = a;
+      var bw = 300, bx = MSX + 280 - bw / 2, by = MSY + 96;
+      card(bx, by, bw, 96);
+      draw(SPR.weather(S.banner.kind, 3), bx + 18, by + 24);
+      txt(S.banner.text, bx + 84, by + 46, 26, true);
+      txt('날씨 ' + S.banner.sub, bx + 84, by + 76, 17, false, COL.sub);
+      ctx.globalAlpha = 1;
+    }
+  }
+  function mPaused() {
+    var x = MSX + 280 - 140, y = MSY + 10;
+    rr(x, y, 280, 42, 10, COL.ink);
+    txt('일시정지 · 1x를 누르면 계속', x + 140, y + 27, 16, true, '#FFFDF8', 'center');
+  }
+  function mHint() {
+    var w = S.world, x = 8, y = 350, wd = 562, h = 46;
+    card(x, y, wd, h);
+    var today = w.weather.actual[w.day];
+    draw(SPR.weather(today, 2), x + 8, y + 7);
+    var line = S.hint || WTIP[today], size = 16, ls = wrap(line, wd - 60, size, false);
+    while (ls.length > 2 && size > 14) { size--; ls = wrap(line, wd - 60, size, false); }
+    if (ls.length === 1) txt(ls[0], x + 48, y + 29, size, false);
+    else { txt(ls[0], x + 48, y + 20, size, false); fitTxt(ls.slice(1).join(' '), x + 48, y + 39, wd - 60, size, false, COL.ink, 'left', size); }
+  }
+  function mTicker() {
+    var y = 402;
+    ctx.fillStyle = COL.panel; ctx.fillRect(-offX / scale - 2, y, CW / scale + 4, H - y + offY / scale + 4);
+    ctx.fillStyle = COL.ink; ctx.fillRect(-offX / scale - 2, y, CW / scale + 4, 2.5);
+    var it = S.tick;
+    if (!it) return;
+    var red = /found|caught|complaint|cross/.test(it.type);
+    txt(SD.fmtTime(it.t), 12, y + 27, 16, true, COL.sub);
+    fitTxt(it.text, 72, y + 27, W - 84, 16, it.big, red ? COL.red : COL.ink);
+  }
+  var MTABS = [['staff', '직원'], ['score', '성적'], ['order', '발주'], ['invest', '투자']];
+  function mPanel() {
+    var x = MRX, y = 60, wd = MRW, h = 336;
+    if (S.sel || (S.drag && S.drag.moved)) S.tab = 'staff';
+    card(x, y, wd, h);
+    var w = S.world, left = w.t < C.CUTOFF ? C.CUTOFF - w.t : null, tbw = (wd - 16 - 18) / 4;
+    MTABS.forEach(function (t, k) {
+      var on = S.tab === t[0], bx = x + 8 + k * (tbw + 6);
+      button(t[1], bx, y + 8, tbw, 46, function () { S.tab = t[0]; },
+        { fill: on ? COL.ink : COL.panel, color: on ? '#FFFDF8' : COL.ink, stroke: on ? COL.ink : COL.line, size: 17, flat: true });
+      if (t[0] === 'order' && left != null && left < 60 && w.me.orderDay() != null) { ctx.fillStyle = COL.red; ctx.beginPath(); ctx.arc(bx + tbw - 10, y + 18, 6, 0, Math.PI * 2); ctx.fill(); }
+    });
+    var cy = y + 62;
+    if (S.tab === 'staff') mStaff(x, cy, wd, y + h - cy);
+    else if (S.tab === 'score') mScore(x, cy, wd, y + h - cy);
+    else if (S.tab === 'order') mOrderCard(x, cy, wd, y + h - cy);
+    else mInvest(x, cy, wd, y + h - cy);
+  }
+  function mStaff(x, y, wd, h) {
+    var me = S.world.me, sw = (wd - 24 - 8) / 2, sh = 62;
+    taskRects = {};
+    TASKS.forEach(function (tk, k) {
+      var sx = x + 12 + (k % 2) * (sw + 8), sy = y + Math.floor(k / 2) * (sh + 8);
+      var people = me.staff.filter(function (s) { return s.task === tk.id && s.state !== 'leaving'; });
+      var target = (S.sel || (S.drag && S.drag.moved)) && over(sx, sy, sw, sh);
+      rr(sx, sy, sw, sh, 9, target ? COL.greenSoft : (S.sel ? '#FBF8F2' : (tk.id ? COL.panel : '#F1EDE7')), target || S.sel ? COL.green : COL.ink, 2);
+      txt(tk.name, sx + 12, sy + 26, 18, true);
+      fitTxt(taskStatus(tk.id, people), sx + 12, sy + 50, sw - 20, 15, false, COL.sub);
+      people.forEach(function (s, j) {
+        var hx = sx + sw - 34 - j * 30, hy = sy + 4;
+        if (S.sel === s) rr(hx - 2, hy - 2, 32, 34, 6, COL.greenSoft, COL.green, 2);
+        ctx.save(); ctx.beginPath(); ctx.rect(hx, hy, 28, 30); ctx.clip();
+        draw(SPR.char(staffKind(s), 0, 0, 2), hx - 2, hy - 2);
+        ctx.restore();
+        hit(hx - 2, hy - 4, 32, 44, null, { staff: s });
+      });
+      taskRects[tk.id == null ? 'idle' : tk.id] = { x: sx, y: sy, w: sw, h: sh, task: tk.id };
+      hit(sx, sy, sw, sh, function () { if (S.sel) assignSel(tk.id); }, { task: tk.id, isTask: true });
+    });
+    var temps = me.staff.filter(function (s) { return s.kind === 'temp'; }).length;
+    var by = y + 3 * (sh + 8) + 2;
+    if (S.sel) {
+      rr(x + 12, by, wd - 24, 50, 10, COL.greenSoft);
+      txt('일할 칸을 누르세요', x + wd / 2, by + 32, 17, true, COL.green, 'center');
+    } else button('단기 알바 부르기 · 41,280원', x + 12, by, wd - 24, 50, function () {
+      var s = me.hireTemp();
+      if (s) { S.sel = s; say('단기 알바가 왔어요. 일할 칸을 눌러 주세요.', 'info'); }
+    }, { fill: COL.yellowSoft, size: 17, disabled: temps >= C.TEMP_MAX || S.scene !== 'play' });
+  }
+  function mScore(x, y, wd, h) {
+    var w = S.world, me = w.me, ai = w.ai, d = w.day;
+    var c1 = x + wd - 132, c2 = x + wd - 16;
+    txt('오늘 성적', x + 16, y + 20, 18, true);
+    txt('나', c1, y + 20, 17, true, COL.green, 'right');
+    txt('AI', c2, y + 20, 17, true, COL.orange, 'right');
+    var a = me.stats[d], b = ai.stats[d];
+    var rows = [
+      ['매출', won(a.sales), won(b.sales)],
+      ['결품', a.stockouts + '건 ' + pct(soRate(me, d)), b.stockouts + '건 ' + pct(soRate(ai, d))],
+      ['폐기', won(a.waste), won(b.waste)],
+      ['떠난 손님', a.lost + '명', b.lost + '명'],
+      ['넘어온 손님', a.crossIn + '명', b.crossIn + '명']
+    ];
+    rows.forEach(function (r, k) {
+      var ry = y + 52 + k * 32;
+      ctx.fillStyle = COL.line; ctx.fillRect(x + 14, ry - 22, wd - 28, 1);
+      txt(r[0], x + 16, ry, 16, false, COL.sub);
+      txt(r[1], c1, ry, 17, true, COL.ink, 'right');
+      txt(r[2], c2, ry, 17, true, COL.ink, 'right');
+    });
+    var pm = me.totalProfit(), pa = ai.totalProfit(), gap = pm - pa, by = y + h - 70;
+    rr(x + 12, by, wd - 24, 62, 10, gap >= 0 ? COL.greenSoft : COL.orangeSoft);
+    fitTxt('순이익 누계 · 나 ' + man(pm) + ' · AI ' + man(pa), x + 24, by + 23, wd - 48, 15, false, COL.sub);
+    fitTxt(Math.abs(gap) < 1 ? '아직 똑같아요' : (gap > 0 ? '내가 ' : 'AI가 ') + won(Math.abs(gap)) + '원 앞서요', x + 24, by + 50, wd - 48, 19, true, gap >= 0 ? COL.green : COL.orange);
+  }
+  function mOrderCard(x, y, wd, h) {
+    var w = S.world, me = w.me, arr = me.orderDay();
+    if (arr == null) {
+      txt('발주', x + 16, y + 24, 18, true);
+      wrap('남은 발주가 없어요. 5일째 아침이 마지막 입고예요.', wd - 32, 16, false).forEach(function (l, k) { txt(l, x + 16, y + 56 + k * 24, 16, false, COL.sub); });
+      return;
+    }
+    var fw = w.weather.forecast[arr];
+    txt((arr === w.day + 1 ? '내일' : '모레') + ' 아침 들어올 발주', x + 16, y + 24, 18, true);
+    draw(SPR.weather(fw, 2), x + wd - 46, y);
+    txt('예보 ' + WNAME[fw], x + wd - 52, y + 23, 15, false, COL.sub, 'right');
+    var edited = me.override[arr] ? Object.keys(me.override[arr]).length : 0;
+    txt('추천대로 ' + (P.length - edited) + '품목 · 고친 ' + edited + '품목', x + 16, y + 52, 15, false, COL.sub);
+    var rows = weatherRows(arr, 2);
+    if (!rows.length) txt('예보로 크게 달라질 품목은 없어요.', x + 16, y + 92, 16, false);
+    rows.forEach(function (o, k) {
+      var ry = y + 64 + k * 46;
+      rr(x + 12, ry, wd - 24, 40, 8, COL.panel, COL.line, 1.5);
+      fitTxt(P[o.i].name, x + 24, ry + 26, 150, 16, true);
+      txt('예보 ×' + (Math.round(o.m * 10) / 10), x + 186, ry + 26, 15, false, COL.sub);
+      txt(o.q + '개', x + wd - 24, ry + 27, 18, true, o.edited ? COL.green : COL.ink, 'right');
+    });
+    button('발주서 열기', x + 12, y + h - 62, wd - 24, 52, openOrder, { fill: COL.green, color: '#FFFDF8', size: 19 });
+  }
+  function mInvest(x, y, wd, h) {
+    var me = S.world.me;
+    var items = [
+      { key: 'kiosk', name: '키오스크', desc: '계산대 한 자리 더 · 분실 조금 늘어남', fee: C.KIOSK_FEE },
+      { key: 'cctv', name: 'CCTV', desc: '내일부터 분실이 줄어요', fee: C.CCTV_FEE }
+    ];
+    items.forEach(function (it, k) {
+      var ry = y + k * 108, on = me[it.key];
+      rr(x + 12, ry, wd - 24, 100, 10, on ? COL.greenSoft : COL.panel, on ? COL.green : COL.line, 2);
+      txt(it.name, x + 26, ry + 30, 18, true);
+      txt(won(it.fee) + '원/일', x + 26 + tw(it.name, 18, true) + 12, ry + 30, 16, true, COL.sub);
+      wrap(it.desc, wd - 160, 15, false).slice(0, 2).forEach(function (l, j) { txt(l, x + 26, ry + 58 + j * 21, 15, false, COL.sub); });
+      button(on ? '빼기' : '들이기', x + wd - 120, ry + 26, 96, 52, function () { toggleInvest(it); },
+        { size: 17, fill: on ? COL.panel : COL.yellowSoft, disabled: S.scene !== 'play' });
+    });
+    txt('하루 사용료 · 언제든 들이고 뺄 수 있어요', x + 16, y + h - 12, 15, false, COL.sub);
+  }
+  // ---- 휴대폰 발주서: 왼쪽 카테고리, 오른쪽 그 줄 상품 ----
+  function shortCat(n) { return n.split('·').slice(0, 2).join('·'); }
+  function mOrder() {
+    var w = S.world, me = w.me, arr = S.orderArr;
+    if (me.orderDay() !== arr) { arr = S.orderArr = me.orderDay(); if (arr == null) { S.scene = S.orderFrom || 'play'; return; } }
+    card(8, 8, W - 16, H - 16);
+    var fw = w.weather.forecast[arr];
+    txt('발주서', 24, 44, 24, true);
+    fitTxt((arr + 1) + '일째(' + wday(arr) + ') 아침 입고 · 마감 ' + (arr === w.day + 1 ? '오늘' : '내일') + ' 10시', 110, 42, 330, 16, false, COL.sub);
+    draw(SPR.weather(fw, 2), 446, 18);
+    txt('예보 ' + WNAME[fw], 484, 42, 17, true);
+    button('추천대로 되돌리기', 586, 16, 180, 50, function () { delete me.override[arr]; }, { size: 16 });
+    button('닫기', 776, 16, 160, 50, closeOrder, { size: 18, fill: COL.green, color: '#FFFDF8' });
+    // 카테고리 2열 × 5줄
+    var gw = 140, gh = 52, ci0 = S.ocat || 0;
+    CATS.forEach(function (c, ci) {
+      var gx = 20 + (ci % 2) * (gw + 6), gy = 76 + Math.floor(ci / 2) * (gh + 6), on = ci === ci0;
+      var ed = 0; BY_CAT[ci].forEach(function (p) { var q = me.orderQty(p.idx, arr); if (me.override[arr] && me.override[arr][p.idx] != null && q !== me.recommend(p.idx, arr, 'base')) ed++; });
+      rr(gx, gy, gw, gh, 9, on ? COL.ink : COL.panel, on ? COL.ink : COL.line, 2);
+      fitTxt(shortCat(c.name), gx + 10, gy + 24, gw - 20, 16, true, on ? '#FFFDF8' : COL.ink, 'left', 13);
+      txt(BY_CAT[ci].length + '품목' + (ed ? ' · 고침 ' + ed : ''), gx + 10, gy + 44, 14, false, on ? '#E8E2DA' : (ed ? COL.green : COL.sub));
+      hit(gx, gy, gw, gh, function () { S.ocat = ci; });
+    });
+    // 오른쪽: 고른 카테고리
+    var rx = 318, rw = W - 16 - rx, list = BY_CAT[ci0];
+    txt(CATS[ci0].name, rx, 96, 19, true);
+    button('줄 −20%', rx + rw - 212, 70, 100, 48, function () { catScale(ci0, arr, 0.8); }, { size: 16, flat: true });
+    button('줄 +20%', rx + rw - 104, 70, 100, 48, function () { catScale(ci0, arr, 1.2); }, { size: 16, flat: true });
+    var cols = { name: rx, led: rx + 206, shelf: rx + 256, rec: rx + 306, minus: rx + 338, qty: rx + 420, plus: rx + 446, fc: rx + rw };
+    var hy = 140;
+    txt('상품', cols.name, hy, 14, false, COL.sub);
+    txt('장부', cols.led, hy, 14, false, COL.sub, 'center');
+    txt('매대', cols.shelf, hy, 14, false, COL.sub, 'center');
+    txt('추천', cols.rec, hy, 14, false, COL.sub, 'center');
+    txt('발주', cols.qty, hy, 14, false, COL.sub, 'center');
+    txt('예보', cols.fc, hy, 14, false, COL.sub, 'right');
+    var top = 148, lh = Math.min(54, Math.floor((H - 18 - top) / list.length));
+    list.forEach(function (p, k) {
+      var i = p.idx, v = me.inv[i], ly = top + k * lh, mid = ly + lh / 2 + 6;
+      var q = me.orderQty(i, arr), r = me.recommend(i, arr, 'base'), ed = me.override[arr] && me.override[arr][i] != null && q !== r;
+      var alive = me.shelfAlive(i);
+      if (k % 2 === 0) { ctx.fillStyle = 'rgba(52,46,50,0.035)'; ctx.fillRect(rx - 8, ly, rw + 12, lh); }
+      fitTxt(p.name, cols.name, mid, 180, 16, ed, ed ? COL.green : COL.ink, 'left', 13);
+      txt(String(v.ledger), cols.led, mid, 16, false, COL.ink, 'center');
+      txt(String(alive), cols.shelf, mid, 16, alive === 0, alive === 0 ? COL.red : COL.ink, 'center');
+      txt(String(r), cols.rec, mid, 16, false, COL.sub, 'center');
+      button('−', cols.minus, ly + 2, 56, lh - 4, function () { me.setOrder(i, arr, q - 1); }, { size: 22, flat: true });
+      txt(String(q), cols.qty, mid + 1, 19, true, ed ? COL.green : COL.ink, 'center');
+      button('+', cols.plus, ly + 2, 56, lh - 4, function () { me.setOrder(i, arr, q + 1); }, { size: 22, flat: true });
+      var m = SD.wMult(p, fw) * SD.WEATHER[fw].traffic;
+      if (Math.abs(m - 1) > 0.12) txt((m > 1 ? '많이 ×' : '덜 ×') + (Math.round(m * 10) / 10), cols.fc, mid, 15, m > 1, m > 1 ? COL.ink : COL.sub, 'right');
+    });
+  }
+  // ---- 휴대폰 하루 끝 ----
+  function mDayEnd() {
+    var w = S.world, me = w.me, ai = w.ai, d = w.day;
+    card(8, 8, W - 16, H - 16);
+    txt((d + 1) + '일째(' + wday(d) + ') 마감', 28, 50, 24, true);
+    draw(SPR.weather(w.weather.actual[d], 2), 228, 24);
+    var a = me.stats[d], b = ai.stats[d], c1 = 352, c2 = 468;
+    txt('나', c1, 86, 16, true, COL.green, 'right');
+    txt('길 건너 AI', c2, 86, 16, true, COL.orange, 'right');
+    var rows = [
+      ['오늘 순이익', man(me.profit(d)), man(ai.profit(d))],
+      ['매출', won(a.sales), won(b.sales)],
+      ['결품', a.stockouts + '건 ' + pct(soRate(me, d)), b.stockouts + '건 ' + pct(soRate(ai, d))],
+      ['폐기', won(a.waste), won(b.waste)],
+      ['떠난 손님', a.lost + '명', b.lost + '명']
+    ];
+    rows.forEach(function (r, k) {
+      var ry = y0(k);
+      ctx.fillStyle = COL.line; ctx.fillRect(26, ry - 23, 446, 1);
+      txt(r[0], 28, ry, 16, false, COL.sub);
+      txt(r[1], c1, ry, 17, true, COL.ink, 'right');
+      txt(r[2], c2, ry, 17, true, COL.ink, 'right');
+    });
+    function y0(k) { return 120 + k * 34; }
+    var hx = 504, hw = W - 16 - hx - 16, cy = 50;
+    txt('오늘 있었던 일', hx, cy, 18, true);
+    cy += 30;
+    dayHighlights(d).forEach(function (s) {
+      wrap(s, hw - 16, 16, false).forEach(function (l, j) { if (cy < 276) txt((j ? '  ' : '· ') + l, hx, cy, 16, false); cy += 22; });
+      cy += 4;
+    });
+    var nd = d + 1, fw = w.weather.forecast[nd];
+    rr(22, 290, W - 44, 46, 9, '#F1EDE7');
+    draw(SPR.weather(fw, 2), 32, 297);
+    fitTxt('내일(' + wday(nd) + ') 예보 ' + WNAME[fw] + ' · 내일 아침 ' + (me.orders[nd] ? me.orders[nd].reduce(function (s, q) { return s + q; }, 0) : 0) + '개 입고 예정', 74, 319, W - 120, 16, false);
+    button('발주서 보기', 22, 350, 280, 66, openOrder, { size: 19 });
+    button((nd + 1) + '일째 시작', W - 22 - 320, 350, 320, 66, nextDay, { fill: COL.green, color: '#FFFDF8', size: 21 });
+  }
+  // ---- 휴대폰 결과 ----
+  function mResult() {
+    var w = S.world, R = S.resultCache; if (!R) { finishGame(); R = S.resultCache; }
+    card(8, 8, W - 16, H - 16);
+    var winp = R.r.me > R.r.ai;
+    draw(SPR.trophy(3), 26, 22);
+    fitTxt(winp ? '이겼어요!' : '이번엔 AI가 더 남겼어요', 96, 54, 360, 26, true, winp ? COL.green : COL.orange);
+    txt('5일 순이익', 96, 80, 15, false, COL.sub);
+    txt('나 ' + won(R.r.me) + '원', 28, 122, 22, true, COL.green);
+    txt('길 건너 AI ' + won(R.r.ai) + '원', 28, 152, 18, true, COL.orange);
+    var sx = 22, sy = 166, sw2 = 432, sl = R.share.split('\n');
+    rr(sx, sy, sw2, 162, 10, '#F1EDE7');
+    fitTxt(sl[0], sx + 14, sy + 24, sw2 - 28, 15, false, COL.sub);
+    w.weather.actual.forEach(function (k, d) {
+      draw(SPR.weather(k, 2), sx + 14 + d * 42, sy + 34);
+      rr(sx + 16 + d * 42, sy + 70, 28, 28, 5, w.me.profit(d) >= w.ai.profit(d) ? COL.green : COL.orange);
+    });
+    txt('초록 = 내가 더 남긴 날', sx + 230, sy + 90, 15, false, COL.sub);
+    fitTxt(sl[3], sx + 14, sy + 126, sw2 - 28, 16, false);
+    fitTxt(sl[4], sx + 14, sy + 151, sw2 - 28, 17, true);
+    button(S.copied > S.realT ? '복사했어요' : '결과 복사', sx, 340, 206, 56, copyShare, { size: 18 });
+    button('다시 하기', sx + 226, 340, 206, 56, function () { startPlay(); }, { fill: COL.green, color: '#FFFDF8', size: 18 });
+    var rec = S.records[S.seed];
+    if (rec) fitTxt('오늘 시드 ' + rec.plays + '판째 · 내 최고 ' + won(rec.best) + '원', sx, 418, 432, 14, false, COL.sub);
+    // 오른쪽: 복기 / 그래프
+    var rx = 476, rw = W - 16 - rx - 12, tab = S.resTab || 'review';
+    [['review', '복기'], ['graph', '그래프']].forEach(function (t, k) {
+      var on = tab === t[0];
+      button(t[1], rx + k * 128, 18, 120, 48, function () { S.resTab = t[0]; },
+        { fill: on ? COL.ink : COL.panel, color: on ? '#FFFDF8' : COL.ink, stroke: on ? COL.ink : COL.line, size: 17, flat: true });
+    });
+    if (tab === 'graph') { drawGraph(rx, 76, rw, 344, R.sku); return; }
+    var size = 16, blocks;
+    function layout(sz) {
+      var out = [], hgt = 0;
+      R.lines.forEach(function (l, k) { var ls = wrap((k + 1) + '. ' + l, rw, sz, false); out.push({ ls: ls, bold: false }); hgt += ls.length * (sz + 6) + 6; });
+      var fl = wrap(R.field, rw - 24, sz, true); out.push({ ls: fl, bold: true }); hgt += fl.length * (sz + 6) + 24;
+      return { out: out, hgt: hgt };
+    }
+    blocks = layout(size);
+    while (blocks.hgt > 338 && size > 14) { size--; blocks = layout(size); }
+    var cy = 98;
+    blocks.out.forEach(function (b) {
+      if (b.bold) {
+        rr(rx - 6, cy - size - 4, rw + 12, b.ls.length * (size + 6) + 18, 9, COL.yellowSoft);
+        cy += 4;
+        b.ls.forEach(function (l) { if (cy < 426) txt(l, rx + 6, cy, size, true); cy += size + 6; });
+      } else {
+        b.ls.forEach(function (l, j) { if (cy < 426) txt((j ? '   ' : '') + l, rx, cy, size, false); cy += size + 6; });
+        cy += 6;
+      }
+    });
+  }
+  // ---- 휴대폰 시작 화면 ----
+  function mStart() {
+    S.seed = S.seed || todaySeed();
+    var wth = makeForecast();
+    card(8, 8, W - 16, H - 16);
+    rr(26, 22, 196, 46, 10, COL.ink);
+    txt('STORE DUEL', 124, 53, 24, true, '#FFFDF8', 'center');
+    txt('편의점 점장 5일', 236, 54, 22, true);
+    txt('오늘의 매장 · ' + S.seed + ' · 주거지 상권', 28, 96, 16, false, COL.sub);
+    txt('5일 예보', 28, 128, 17, true);
+    txt('가끔 빗나가요', 110, 128, 15, false, COL.sub);
+    wth.forEach(function (k, d) {
+      var cx = 26 + d * 106;
+      rr(cx, 140, 98, 104, 10, COL.panel, COL.line, 2);
+      txt((d + 1) + '일 · ' + DOW[(S.startDow + d) % 7], cx + 49, 162, 15, false, COL.sub, 'center');
+      draw(SPR.weather(k, 3), cx + 25, 168);
+      txt(WNAME[k], cx + 49, 236, 16, true, COL.ink, 'center');
+    });
+    txt('하는 법', 28, 276, 17, true);
+    ['직원을 끌어다 계산·진열·검수·실사·폐기에 놓아요.',
+      '오전 10시까지 발주서를 고치면 다음 날 아침에 들어와요.',
+      '매대는 비었는데 장부엔 남아 있으면 실사로 확인해요.'].forEach(function (s, k) {
+      var ly = 306 + k * 34;
+      rr(26, ly - 21, 28, 28, 7, COL.greenSoft, COL.green, 2);
+      txt(String(k + 1), 40, ly - 1, 16, true, COL.green, 'center');
+      fitTxt(s, 64, ly, 500, 16, false);
+    });
+    var rec = S.records[S.seed];
+    txt(rec ? '오늘 기록: ' + rec.plays + '판 · 최고 ' + won(rec.best) + '원' : '오늘 첫 판이에요.', 28, 414, 15, false, COL.sub);
+    var ax = 588, aw = W - 24 - ax;
+    rr(ax, 22, aw, 150, 12, COL.orangeSoft, COL.orange, 2);
+    draw(SPR.bot(2, Math.floor(S.realT * 2) % 2, 3), ax + 14, 42);
+    txt('길 건너 AI 점장', ax + 86, 54, 18, true, COL.orange);
+    txt('경력 점장 · Lv2', ax + 86, 80, 16, true);
+    txt('같은 날씨, 같은 손님, 같은 돈.', ax + 86, 110, 15, false, COL.sub);
+    txt('5일 순이익으로 겨뤄요.', ax + 86, 134, 15, false, COL.sub);
+    rr(ax, 184, aw, 84, 12, COL.greenSoft, COL.green, 2);
+    ctx.save(); ctx.beginPath(); ctx.rect(ax + 14, 196, 48, 54); ctx.clip(); draw(SPR.char('mgr', 0, 0, 3), ax + 14, 194); ctx.restore();
+    txt('내 가게 · 점장 + 알바 1명', ax + 74, 218, 17, true, COL.green);
+    txt('하루 90초 · 일시정지와 2배속', ax + 74, 246, 15, false, COL.sub);
+    button('시작', ax, 300, aw, 96, startPlay, { fill: COL.green, color: '#FFFDF8', size: 26 });
+  }
+
   // ---------- 입력 ----------
   function toLogical(cx, cy) { return { x: (cx - offX) / scale, y: (cy - offY) / scale }; }
   function hitAt(x, y, pred) {
@@ -987,13 +1414,13 @@ var GAME = (function () {
     return null;
   }
   function down(x, y) {
-    S.mouse = { x: x, y: y };
+    S.mouse = { x: x, y: y }; S.touchAt = S.realT; S.lastTap = { x: x, y: y };
     var h = hitAt(x, y);
     if (h && h.staff && S.scene === 'play') { S.drag = { s: h.staff, x0: x, y0: y, moved: false }; return; }
   }
   function move(x, y) {
     S.mouse = { x: x, y: y };
-    if (S.drag && !S.drag.moved && Math.abs(x - S.drag.x0) + Math.abs(y - S.drag.y0) > 8) S.drag.moved = true;
+    if (S.drag && !S.drag.moved && Math.abs(x - S.drag.x0) + Math.abs(y - S.drag.y0) > (MOB ? 14 : 8)) S.drag.moved = true;
   }
   function up(x, y) {
     S.mouse = { x: x, y: y };
@@ -1019,10 +1446,24 @@ var GAME = (function () {
   }
 
   // ---------- 부팅 ----------
+  // 휴대폰이면 휴대폰 배치. 주소 뒤에 ?layout=mobile 또는 ?layout=pc로 고를 수 있어요.
+  function wantMobile(cw, ch) {
+    var q = (typeof location !== 'undefined' && location.search) || '';
+    if (/layout=mobile/.test(q)) return true;
+    if (/layout=pc/.test(q)) return false;
+    var touch = typeof window !== 'undefined' && (('ontouchstart' in window) || (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0));
+    return Math.min(cw, ch) < 600 || (touch && Math.max(cw, ch) < 1100);
+  }
+  function setMode(mob, portrait) {
+    MOB = mob; PORTRAIT = mob && portrait;
+    W = !MOB ? 1600 : PORTRAIT ? 440 : MW; H = !MOB ? 900 : PORTRAIT ? 800 : MH;
+  }
   function resize(cw, ch) {
     dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
     cv.width = Math.round(cw * dpr); cv.height = Math.round(ch * dpr);
     if (cv.style) { cv.style.width = cw + 'px'; cv.style.height = ch + 'px'; }
+    CW = cw; CH = ch;
+    setMode(wantMobile(cw, ch), ch > cw);
     scale = Math.min(cw / W, ch / H);
     offX = (cw - W * scale) / 2; offY = (ch - H * scale) / 2;
   }
@@ -1031,9 +1472,14 @@ var GAME = (function () {
     cv = canvas; ctx = cv.getContext('2d');
     loadRecords();
     if (opts.seed) S.seed = opts.seed;
-    if (opts.headless) { dpr = 1; cv.width = W; cv.height = H; scale = 1; offX = offY = 0; return; }
+    if (opts.headless) {
+      var px = opts.px || 1;
+      setMode(opts.layout === 'mobile', !!opts.portrait);
+      dpr = 1; cv.width = W * px; cv.height = H * px; scale = px; offX = offY = 0; CW = W * px; CH = H * px; return;
+    }
     var fit = function () { resize(window.innerWidth, window.innerHeight); };
     fit(); window.addEventListener('resize', fit);
+    window.addEventListener('orientationchange', function () { setTimeout(fit, 150); });
     var pt = function (e) { var r = cv.getBoundingClientRect(); return toLogical(e.clientX - r.left, e.clientY - r.top); };
     cv.addEventListener('mousedown', function (e) { var p = pt(e); down(p.x, p.y); });
     window.addEventListener('mousemove', function (e) { var p = pt(e); move(p.x, p.y); cv.style.cursor = hitAt(p.x, p.y) ? 'pointer' : 'default'; });
@@ -1055,6 +1501,9 @@ var GAME = (function () {
   return {
     boot: boot, render: render, advance: advance, down: down, move: move, up: up, key: key,
     click: function (x, y) { down(x, y); up(x, y); }, state: S, start: startPlay, nextDay: nextDay,
-    taskRect: function (id) { return taskRects[id]; }, W: W, H: H, tx: tx, ty: ty
+    taskRect: function (id) { return taskRects[id]; }, W: W, H: H, tx: tx, ty: ty,
+    // 화면 좌표(휴대폰 배치에선 줄어든 매장 기준)
+    storePt: function (x, y) { var px = OX + x * T, py = OY + y * T; return MOB ? { x: px * MK + MSX - (OX - 6) * MK, y: py * MK + MSY - (OY - 14) * MK } : { x: px, y: py }; },
+    mode: function () { return { mob: MOB, portrait: PORTRAIT, W: W, H: H }; }
   };
 })();
