@@ -22,7 +22,7 @@ var SD = (function () {
     WAGE: 10320,                  // 시급(2026 최저임금)
     TEMP_SHIFT: 240,              // 단기 알바 4시간
     TEMP_MAX: 2,
-    KIOSK_FEE: 30000, CCTV_FEE: 15000,   // 하루 사용료
+    KIOSK_FEE: 10000, CCTV_FEE: 5000,   // 하루 사용료(월 약 30만·15만 원)
     START_CASH: 3000000,
     SHRINK_P: { '낮음': 0.03, '중간': 0.08, '높음': 0.18 },
     MISS_P: 0.02,                 // 입고 오류: 드물게 한 줄이 덜 옴(검수 안 하면 실사 전까지 장부에 그대로)
@@ -43,7 +43,8 @@ var SD = (function () {
     DISC_T: 19 * 60,              // AI가 마감 할인을 정하는 시각(플레이어는 언제든)
     DISC: 0.3,                    // 마감 할인율
     DEAL_PULL: 1.0,              // 할인 상품 1개당 할인 보고 오는 손님 기대 수
-    DEAL_BASKET: 0.5,            // 할인 보러 온 손님이 다른 상품 하나를 같이 살 확률
+    DEAL_BASKET: 0.5,
+    PROMO_BASKET: 0.6,           // 행사 상품을 사러 온 손님이 다른 상품 하나를 같이 살 확률(평소 0.32)            // 할인 보러 온 손님이 다른 상품 하나를 같이 살 확률
     LOOK_MIN: 30,                // 길 건너 둘러보기: 직원 한 명이 30분 자리를 비움(대략만 보임)
     SPY_FEE: 30000,              // 시장조사원: 현금을 내면 AI 가게 숫자를 정확히 알려 줌(하루 한 번)
     BUILD: { kiosk: 300, cctv: 180, rack: 120, night: 600 },   // 투자 공사·준비 시간(게임 분, 문 연 시간에만 흐름)
@@ -51,7 +52,7 @@ var SD = (function () {
     MISSION_BONUS: 50000,         // 본사 주간 미션 장려금
     GRANT: 100000,                // 주간 보상: 본사 지원금
     // 행사 종류: k = 반응 크기, price = 받는 값 비율, cost = 원가 비율(행사 비용 대부분을 제조사가 냄 → 점포 마진율은 평소와 비슷)
-    PROMO_TYPES: { '1+1': { k: 1.2, price: 0.5, cost: 0.46 }, '2+1': { k: 0.8, price: 0.67, cost: 0.62 }, '할인': { k: 0.5, price: 0.8, cost: 0.76 } }
+    PROMO_TYPES: { '1+1': { k: 1.5, price: 0.5, cost: 0.4 }, '2+1': { k: 1.0, price: 0.67, cost: 0.56 }, '할인': { k: 0.6, price: 0.8, cost: 0.72 } }
   };
 
   // 밸런스 시뮬에서 규칙 하나씩 끄고 켜 보는 스위치(게임에선 늘 비어 있음)
@@ -384,7 +385,7 @@ var SD = (function () {
   }
   // 밤 10시~자정: 술·라면·과자는 더 나가고 도시락·생활용품은 덜 나감
   var NIGHT_CAT = { liquor: 1.7, instant: 1.4, snack: 1.2, icecream: 1.0, drink: 0.9 };
-  function makeArrivals(seed, day, weather, dow, area, pm) {
+  function makeArrivals(seed, day, weather, dow, area, pm, promo) {
     var r = rng(seed + ':cust:' + day);
     var arr = [];
     var traffic = WEATHER[weather].traffic;
@@ -400,7 +401,8 @@ var SD = (function () {
       var impulseW = lam.map(function (l, i) { return P[i].buy === '충동' ? l : 0; });
       for (var k = 0; k < nCust; k++) {
         var want = [r.wpick(P, purposeW).idx];
-        if (r() < 0.32) {
+        // 행사 보러 온 손님은 다른 것도 하나 더 집는 일이 많음(행사가 손님을 끄는 몫)
+        if (r() < (promo && promo[want[0]] ? C.PROMO_BASKET : 0.32)) {
           var imp = r.wpick(P, impulseW).idx;
           if (imp !== want[0]) want.push(imp);
         }
@@ -1655,7 +1657,7 @@ var SD = (function () {
       inCat[p.category] = (inCat[p.category] || 0) + extra;
     });
     P.forEach(function (p, i) {
-      if (inCat[p.category] && !ps.some(function (x) { return x.i === i; })) m[i] *= Math.max(0.82, 1 - 0.1 * inCat[p.category]);   // 같은 칸 다른 상품은 덜 팔림
+      if (inCat[p.category] && !ps.some(function (x) { return x.i === i; })) m[i] *= Math.max(0.92, 1 - 0.05 * inCat[p.category]);   // 같은 칸 다른 상품은 조금 덜 팔림(최대 8%)
       if (d % C.WEEK < 3 && prev.some(function (x) { return x.i === i; }) && !ps.some(function (x) { return x.i === i; })) m[i] *= 0.88;   // 행사 끝나면 잠깐 주춤
     });
     return (this.cache[key] = m);
@@ -1693,7 +1695,8 @@ var SD = (function () {
     var self = this, d = this.day;
     this.weather.ensure(d + 14);
     var pm = this.promoDay(d), mods = this.mods(this.week(d));
-    var base = makeArrivals(this.seed, d, this.weather.actual[d], this.dow(d), this.area, pm.map(function (x) { return x * mods.traffic; }));
+    var promo = {}; this.promosOf(this.week(d)).forEach(function (x) { promo[x.i] = true; });
+    var base = makeArrivals(this.seed, d, this.weather.actual[d], this.dow(d), this.area, pm.map(function (x) { return x * mods.traffic; }), promo);
     this.arrivals.p = base.map(function (a) { return { t: a.t, want: a.want.slice(), look: a.look }; });
     this.arrivals.a = base.map(function (a) { return { t: a.t, want: a.want.slice(), look: a.look }; });
     // 길 건너 행사 날: 그 칸 손님 일부가 길 건너로 감

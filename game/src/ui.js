@@ -962,7 +962,9 @@ var GAME = (function () {
   // 자리 전망 한 줄: 상온 창고 n/14상자 · 냉장 남는 자리 n · 냉동 n. 넘치면 빨강
   function outlookParts(o, short) {
     return [
-      { t: (short ? '창고 ' : '상온 창고 ') + o.amb + '/' + o.room + '상자', bad: o.amb > o.room && S.world.rule('storage') },
+      S.world.rule('storage', S.world.day + 1)
+        ? { t: (short ? '창고 ' : '상온 창고 ') + o.amb + '/' + o.room + '상자', bad: o.amb > o.room }
+        : { t: short ? '창고 제한 3주차부터' : '상온 창고 제한은 3주차부터', bad: false },
       { t: o.cold.over ? '냉장 ' + o.cold.over + '개 넘침' : (short ? '냉장 자리 ' : '냉장 남는 자리 ') + o.cold.left, bad: o.cold.over > 0 },
       { t: o.frozen.over ? '냉동 ' + o.frozen.over + '개 넘침' : (short ? '냉동 자리 ' : '냉동 남는 자리 ') + o.frozen.left, bad: o.frozen.over > 0 }
     ];
