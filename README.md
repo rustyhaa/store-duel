@@ -1,1 +1,13 @@
-# store-duel
+# store-duel — 길 건너 AI 점장
+
+편의점 점장인 내가 길 건너 편의점의 AI 점장과 5일 동안 붙는 캐주얼 웹 게임입니다. HTML 한 장으로 돌아가고, 한 판은 5분 남짓입니다.
+
+## 지금 상태
+- 기획 뼈대 v0: [docs/design.md](docs/design.md)
+- 상품 구성표 초안(52개·10개 카테고리, 미검증): [docs/products.md](docs/products.md) · 원본 [data/products.json](data/products.json)
+- 화면 시안(껍데기, 로직 없음): [mockup/](mockup/) — `mockup/index.html`을 브라우저로 열면 세 화면을 볼 수 있습니다
+- 게임 로직: 아직 없음
+
+## 원칙
+- 재미가 1원칙. 현실감은 규칙 속에 숨깁니다.
+- 실제 브랜드·회사명·내부 수치는 쓰지 않습니다.
