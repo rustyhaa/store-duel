@@ -5,15 +5,16 @@ var SD = (function () {
 
   var C = {
     OPEN: 7 * 60, CLOSE: 24 * 60, DAY_MIN: 17 * 60, DAYS: 28, WEEK: 7,   // 한 판 4주, 주마다 결산
-    REAL_SEC_PER_DAY: 90,
+    SHUT: 22 * 60,                // 기본은 밤 10시에 문 닫음(심야 영업을 들이면 자정까지)
+    REAL_SEC_PER_DAY: 60,         // 문 연 15시간 = 실제 60초(문 닫은 밤은 건너뜀)
     CUTOFF: 10 * 60,              // 발주 마감 오전 10시
     DEMAND_SCALE: 2.2,            // 상품표 demand(게임 단위) × 이 값 = 하루 판매 개수
     ITEMS_PER_CUSTOMER: 1.3,
     CUST_SPEED: 0.5,              // 칸/분
     STAFF_SPEED: 2.0,
-    CASH_BASE: 1.6, CASH_PER_ITEM: 0.45,   // 계산 시간(분)
+    CASH_BASE: 0.6, CASH_PER_ITEM: 0.25,   // 계산 시간(분): 한 명 평균 1분 남짓   // 계산 시간(분)
     KIOSK_SLOW: 1.5,
-    SHELVE_MIN: 0.35,             // 1개 진열
+    SHELVE_MIN: 0.25,             // 1개 진열
     CARRY: 30,                    // 카트 한 번에 싣는 개수
     COUNT_MIN: 0.25,               // 실사 1품목(바코드 찍고 세기)
     CHECK_MIN: 0.4,               // 검수 1줄(상자 수 확인)
@@ -26,7 +27,7 @@ var SD = (function () {
     SHRINK_P: { '낮음': 0.03, '중간': 0.08, '높음': 0.18 },
     MISS_P: 0.02,                 // 입고 오류: 드물게 한 줄이 덜 옴(검수 안 하면 실사 전까지 장부에 그대로)
     ROOM: 14, RACK_ADD: 5, RACK_FEE: 8000, BOX: 12,   // 상온 창고 상자 자리, 선반 한 단 투자
-    AISLE_P: 0.035, AISLE_MAX: 0.25,         // 통로 상자 하나당 손님이 돌아갈 확률
+    AISLE_P: 0.015, AISLE_MAX: 0.12,         // 통로 상자 하나당 손님이 돌아갈 확률
     AMB_DAYS: 1.5,                // 상온 추천 발주 = 예상 판매 × 이 값(매대는 꽉 채움)
     CROSS_P: 0.5,
     OOS_SUB: 0.45,                // 결품 때 다른 상품으로 대체(FMI/GMA 2002: 다른 브랜드 26% + 같은 브랜드 19%)
@@ -39,12 +40,22 @@ var SD = (function () {
     E_SPENT: 25,                  // 이 밑이면 계산 때 가끔 안 찍음(분실·장부 어긋남)
     CHECK_SLIP: 0.65, SCAN_SLIP: 0.05,
     CHECK_UNTIL: 12 * 60,         // 검수 알림은 정오까지
-    DISC_T: 19 * 60, DISC_LAST: 21 * 60,   // 마감 할인 알림이 뜨는 시각, 고르지 않으면 폐기로 정해지는 시각
+    DISC_T: 19 * 60,              // AI가 마감 할인을 정하는 시각(플레이어는 언제든)
     DISC: 0.3,                    // 마감 할인율
     DEAL_PULL: 1.0,              // 할인 상품 1개당 할인 보고 오는 손님 기대 수
     LOOK_MIN: 30,                // 길 건너 둘러보기: 직원 한 명이 30분 자리를 비움(대략만 보임)
-    SPY_FEE: 30000               // 시장조사원: 현금을 내면 AI 가게 숫자를 정확히 알려 줌(하루 한 번)
+    SPY_FEE: 30000,              // 시장조사원: 현금을 내면 AI 가게 숫자를 정확히 알려 줌(하루 한 번)
+    BUILD: { kiosk: 300, cctv: 180, rack: 120, night: 600 },   // 투자 공사·준비 시간(게임 분, 문 연 시간에만 흐름)
+    NIGHT_PAY: 1.5,               // 밤 10시 넘어 일하면 시급 1.5배
+    MISSION_BONUS: 50000,         // 본사 주간 미션 장려금
+    GRANT: 100000,                // 주간 보상: 본사 지원금
+    // 행사 종류: k = 반응 크기, price = 받는 값 비율, cost = 원가 비율(행사 비용 대부분을 제조사가 냄 → 점포 마진율은 평소와 비슷)
+    PROMO_TYPES: { '1+1': { k: 1.2, price: 0.5, cost: 0.46 }, '2+1': { k: 0.8, price: 0.67, cost: 0.62 }, '할인': { k: 0.5, price: 0.8, cost: 0.76 } }
   };
+
+  // 밸런스 시뮬에서 규칙 하나씩 끄고 켜 보는 스위치(게임에선 늘 비어 있음)
+  var K = C.KNOB = {};
+  function cyc(p) { return K.daily ? 1 : p.cycle; }
 
   // ---------- 난수 ----------
   function hash(str) {
@@ -86,6 +97,8 @@ var SD = (function () {
   var DEPTH = { drink: 5, liquor: 4, chilled: 3, bento: 2, rice: 3, fresh: 2, instant: 3, snack: 3, daily: 3, icecream: 4 };
   var CASE = { drink: 20, liquor: 20, instant: 12, snack: 15, daily: 10 };
   var CASE_ID = { D02: 6, L02: 6, H03: 4, H01: 10, I05: 12 };
+  var CYCLE = { bento: 1, rice: 1, chilled: 1, fresh: 1, drink: 2, liquor: 2, instant: 2, snack: 2, icecream: 2, daily: 3 };
+  var PHASE = { drink: 0, liquor: 0, instant: 1, snack: 1, icecream: 1, daily: 0 };
   P.forEach(function (p, i) {
     p.idx = i;
     p.base = p.demand.residential * C.DEMAND_SCALE;     // 하루 기본 판매 개수(주거지)
@@ -93,12 +106,16 @@ var SD = (function () {
     p.depth = DEPTH[p.category] || 3;
     // 진열 가능량 = 앞줄 칸(facing) × 깊이. 날씨 탈 때 늘려 놓을 자리까지 잡음
     var capT = Math.max(4, Math.min(30, Math.round(Math.max(p.base * 1.25 + 1, p.base * Math.max(p.rain, p.heat) * 0.5))));
+    // 냉동 평대는 이틀에 한 번 받으니 이틀 반치가 들어갈 만큼(창고가 없음)
+    if (ZONE[p.category] === 'frozen') capT = Math.max(8, Math.round(p.base * 2.6));
     p.face = Math.max(2, Math.ceil(capT / p.depth));
     p.cap = p.face * p.depth;
     p.caseSize = CASE_ID[p.id] || CASE[p.category] || 12;
     p.perish = p.shelf_life_days <= 3;
     p.shape = hourShape(p.peak);
+    // 발주 주기: 빨리 상하는 건 매일, 음료·라면·과자·술·아이스크림은 이틀, 생활용품은 사흘
   });
+  P.forEach(function (p) { p.cycle = CYCLE[p.category] || 1; p.phase = PHASE[p.category] || 0; });
   var BY_CAT = CATS.map(function (c) { return P.filter(function (p) { return p.category === c.id; }); });
 
   function hourShape(peak) {
@@ -126,9 +143,12 @@ var SD = (function () {
     cold: { name: '한파', traffic: 0.92 }
   };
   // 날씨는 수요를 적당히 흔드는 정도로(판을 가르지 않게): 원래 영향의 절반만
+  // 1·2주차는 약하게, 3주차부터 조금 세게(그래도 판을 가르지 않을 만큼)
   var W_SOFT = 0.35;
-  function soft(m) { return 1 + (m - 1) * W_SOFT; }
-  function wMult(p, w) {
+  function wSoft(d) { return d == null ? W_SOFT : d < 14 ? 0.25 : 0.45; }
+  function wMult(p, w, d) {
+    var k = K.noWeather ? 0 : wSoft(d) * (K.weatherX || 1);
+    function soft(m) { return 1 + (m - 1) * k; }
     if (w === 'rain') return soft(p.rain);
     if (w === 'heat') return soft(p.heat);
     if (w === 'cold') {
@@ -139,29 +159,91 @@ var SD = (function () {
     }
     return 1;
   }
+  // 날씨는 주 단위로 만들어 붙임(판이 끝없이 이어져도 같은 씨앗이면 같은 날씨)
   function makeWeather(seed) {
-    var r = rng(seed + ':weather');
+    var o = { actual: [], forecast: [] };
+    o.ensure = function (upTo) { while (o.actual.length <= upTo) weatherWeek(seed, o, o.actual.length / 7); };
+    o.ensure(20);
+    return o;
+  }
+  function weatherWeek(seed, o, wk) {
+    var r = rng(seed + ':weather:' + wk);
     var kinds = ['sun', 'cloud', 'rain', 'heat', 'cold'];
     var w = [0.32, 0.22, 0.24, 0.11, 0.11];
-    var days = [], rainCount = 0;
-    for (var d = 0; d < C.DAYS; d++) {
-      var k = r.wpick(kinds, w);
-      if (k === 'rain') rainCount++;
-      days.push(k);
-    }
+    var days = [], d;
+    for (d = 0; d < 7; d++) days.push(r.wpick(kinds, w));
     // 주마다 비 오는 날이 하나는 있게(우산·컵라면 판단이 생기도록), 첫날은 비 아님
-    if (days[0] === 'rain') days[0] = 'cloud';
-    for (var wk = 0; wk * 7 < C.DAYS; wk++) {
-      var from = wk * 7, to = Math.min(C.DAYS, from + 7), has = false;
-      for (d = from; d < to; d++) if (days[d] === 'rain') has = true;
-      if (!has) days[r.int(Math.max(1, from), to - 1)] = 'rain';
-    }
-    // 예보: 가끔 빗나감(하루 전 85% 맞음, 그 전은 70%)
-    var forecast = days.map(function (k, d) {
-      var miss = r() < 0.2;
-      return miss ? (k === 'rain' ? 'cloud' : (k === 'sun' ? 'cloud' : k)) : k;
+    if (wk === 0 && days[0] === 'rain') days[0] = 'cloud';
+    if (days.indexOf('rain') < 0) days[r.int(wk === 0 ? 1 : 0, 6)] = 'rain';
+    days.forEach(function (k) {
+      o.actual.push(k);
+      // 예보: 가끔 빗나감(20%)
+      o.forecast.push(r() < 0.2 ? (k === 'rain' ? 'cloud' : (k === 'sun' ? 'cloud' : k)) : k);
     });
-    return { actual: days, forecast: forecast };
+  }
+
+  // ---------- 상권 ----------
+  // 같은 상품표를 상권마다 다르게 굴림: 카테고리 배율, 시간대, 요일. 하루 전체 손님 수는 상권끼리 비슷하게 맞춤
+  var AREAS = {
+    home: { name: '주거지', desc: '저녁·주말에 붐벼요. 유제품·생활용품·맥주가 잘 나가요.',
+      cat: { chilled: 1.2, fresh: 1.15, liquor: 1.15, daily: 1.25, bento: 0.9, rice: 0.9 },
+      hour: function (h) { return h >= 17 && h < 22 ? 1.25 : h < 10 ? 0.9 : 1; }, dow: { 0: 1.1, 5: 1.05, 6: 1.12 } },
+    office: { name: '오피스', desc: '출근·점심에 몰리고 주말엔 한산해요. 도시락·김밥·커피가 잘 나가요.',
+      cat: { bento: 1.35, rice: 1.35, drink: 1.15, chilled: 1.1, liquor: 0.7, daily: 0.75, snack: 0.95 },
+      hour: function (h) { return h < 10 ? 1.5 : h >= 11 && h < 14 ? 1.7 : h >= 17 && h < 20 ? 1.15 : h >= 21 ? 0.4 : 0.85; }, dow: { 0: 0.45, 5: 1.05, 6: 0.5 } },
+    campus: { name: '대학가', desc: '밤에 붐비고 금요일이 대목이에요. 라면·과자·술이 잘 나가요.',
+      cat: { instant: 1.35, snack: 1.25, liquor: 1.3, drink: 1.1, icecream: 1.15, bento: 0.9, chilled: 0.85, daily: 0.85, fresh: 0.8 },
+      hour: function (h) { return h < 10 ? 0.6 : h >= 20 ? 1.5 : 1; }, dow: { 0: 0.85, 5: 1.15, 6: 0.95 } }
+  };
+  (function () {   // 상권끼리 한 주 전체 수요를 맞추는 배율
+    function weekTotal(a) {
+      var tot = 0;
+      for (var dow = 0; dow < 7; dow++) P.forEach(function (p) {
+        for (var h = 0; h < 17; h++) tot += p.base * (a.cat[p.category] || 1) * (a.dow[dow] || 1) * p.shape[h] * a.hour(h + 7);
+      });
+      return tot;
+    }
+    var ref = weekTotal(AREAS.home);
+    for (var k in AREAS) AREAS[k].scale = ref / weekTotal(AREAS[k]);
+  })();
+  function areaMult(p, area, dow, h) {
+    var a = AREAS[area] || AREAS.home;
+    return a.scale * (a.cat[p.category] || 1) * (dow == null ? 1 : (a.dow[dow] || 1)) * (h == null ? 1 : a.hour(h));
+  }
+  // 상권 기본 하루 판매(문 연 시간 07~22시, 요일 평균) = 본사가 첫날 주는 기본값
+  function areaBase(p, area) {
+    var a = AREAS[area] || AREAS.home, hs = 0, dw = 0;
+    for (var h = 0; h < 15; h++) hs += p.shape[h] * a.hour(h + 7);
+    for (var dow = 0; dow < 7; dow++) dw += (a.dow[dow] || 1) / 7;
+    return p.base * a.scale * (a.cat[p.category] || 1) * hs * dw;
+  }
+
+  // ---------- 단골 ----------
+  var FANS = {
+    home: [{ label: '아침 우유 단골', id: 'C01', h: 8.2 }, { label: '저녁 도시락 단골', id: 'B05', h: 18.6 },
+      { label: '퇴근길 맥주 단골', id: 'L01', h: 20.3 }, { label: '주말 아이스크림 단골', id: 'F01', h: 15, on: [0, 6] }],
+    office: [{ label: '출근길 컵커피 단골', id: 'C04', h: 8.3, on: [1, 2, 3, 4, 5] }, { label: '점심 도시락 단골', id: 'B01', h: 12.2, on: [1, 2, 3, 4, 5] },
+      { label: '오후 에너지드링크 단골', id: 'D05', h: 15.5, on: [1, 2, 3, 4, 5] }, { label: '야근 컵라면 단골', id: 'I01', h: 20.5, on: [1, 2, 3, 4] }],
+    campus: [{ label: '아침 삼각김밥 단골', id: 'R01', h: 9.4 }, { label: '오후 젤리 단골', id: 'S04', h: 15.2 },
+      { label: '저녁 떡볶이 단골', id: 'I03', h: 19 }, { label: '밤 맥주 단골', id: 'L02', h: 21.3 }]
+  };
+
+  // ---------- 본사 행사 ----------
+  // 행사 반응 = 상품 기본 반응 × 그 주 상황. 같은 상품을 연달아 하면 약해지고, 같은 칸에 겹치면 나눠 먹고,
+  // 상권·할인 깊이·길 건너 행사·매대에 깔린 양·주마다 작은 흔들림이 곱해짐(같은 날짜 씨앗이면 누구나 같은 값)
+  var ELAS = { snack: 1.0, drink: 1.0, icecream: 0.9, liquor: 0.8, instant: 0.7, chilled: 0.6, rice: 0.5, bento: 0.4, fresh: 0.4, daily: 0.3 };
+  var AREA_PROMO = { home: { daily: 1.25, liquor: 1.15, icecream: 1.1 }, office: { drink: 1.3, instant: 0.9, liquor: 0.75 }, campus: { snack: 1.3, instant: 1.3, liquor: 1.2, daily: 0.8 } };
+  function pickPromos(seed, wk) {
+    var r = rng(seed + ':promo:' + wk), out = [], used = {}, tries = 0;
+    var pool = P.filter(function (p) { return !p.perish && p.zone !== 'cold'; });
+    var n = 3 + (r() < 0.5 ? 1 : 0) + (r() < 0.2 ? 1 : 0), types = ['1+1', '2+1', '할인'];
+    while (out.length < n && tries++ < 200) {
+      var p = r.pick(pool);
+      if (used[p.idx]) continue;
+      used[p.idx] = true;
+      out.push({ i: p.idx, type: r.pick(types), noise: 0.85 + r() * 0.3 });
+    }
+    return out;
   }
 
   // ---------- 매장 배치 (칸 단위, 24×12, y=0이 안쪽 벽) ----------
@@ -296,13 +378,12 @@ var SD = (function () {
 
   // ---------- 손님 흐름(같은 날·같은 상권이면 같은 손님) ----------
   function dowOf(startDow, d) { return (startDow + d) % 7; }   // 0=일
-  function dowMult(p, dow) {
-    var m = 1;
-    if (dow === 5) m = 1.08; else if (dow === 6) m = 1.12; else if (dow === 0) m = 1.05;
-    if (p.category === 'liquor' && (dow === 5 || dow === 6)) m *= 1.3;
-    return m;
+  function dowMult(p, dow) {   // 요일 전체 흐름은 상권이 정함. 술은 어디서나 금·토에 더 나감
+    return p.category === 'liquor' && (dow === 5 || dow === 6) ? 1.3 : 1;
   }
-  function makeArrivals(seed, day, weather, dow) {
+  // 밤 10시~자정: 술·라면·과자는 더 나가고 도시락·생활용품은 덜 나감
+  var NIGHT_CAT = { liquor: 1.7, instant: 1.4, snack: 1.2, icecream: 1.0, drink: 0.9 };
+  function makeArrivals(seed, day, weather, dow, area, pm) {
     var r = rng(seed + ':cust:' + day);
     var arr = [];
     var traffic = WEATHER[weather].traffic;
@@ -310,7 +391,7 @@ var SD = (function () {
       var lam = [], tot = 0;
       for (var i = 0; i < P.length; i++) {
         var p = P[i];
-        var l = p.base * wMult(p, weather) * dowMult(p, dow) * p.shape[h];
+        var l = p.base * wMult(p, weather, day) * dowMult(p, dow) * p.shape[h] * areaMult(p, area, dow, h + 7) * (pm ? pm[i] : 1) * (h + 7 >= 22 ? (NIGHT_CAT[p.category] || 0.6) : 1);
         lam.push(l); tot += l;
       }
       var nCust = r.poisson(tot / C.ITEMS_PER_CUSTOMER * traffic);
@@ -356,6 +437,10 @@ var SD = (function () {
     this.regs = [{ busy: null, t: 0 }, { busy: null, t: 0 }, { busy: null, t: 0 }];
     this.shrinkPlan = [];
     this.cash = C.START_CASH;
+    this.build = null;         // 공사·준비 중인 투자 { key, left, total }
+    this.night = false;        // 심야 영업(자정까지)
+    this.perks = {};           // 주간 결산 보상으로 받은 것
+    this.spyDay = -1;
   }
   var SP = Store.prototype;
 
@@ -365,7 +450,9 @@ var SD = (function () {
   SP.actual = function (i) { var v = this.inv[i]; return v.shelf.length + v.back.length; };
   SP.st = function () { return this.stats[this.w.day]; };
   // 상온 창고: 매대를 꽉 채우고도 남는 것만 창고에 감(섞은 상자 하나 = BOX개). 넘치면 통로에 쌓임
-  SP.room = function () { return C.ROOM + (this.rack ? C.RACK_ADD : 0); };
+  SP.room = function () { return C.ROOM + (this.rack ? C.RACK_ADD : 0) + (this.perks.room ? 3 : 0); };
+  SP.closeT = function () { return this.night ? C.CLOSE : C.SHUT; };
+  SP.isOpen = function () { return this.w.t < this.closeT(); };
   SP.storedOf = function (i) { var p = P[i], v = this.inv[i]; return p.zone === 'amb' ? Math.max(0, v.shelf.length + v.back.length - p.cap) : 0; };
   SP.boxesOf = function (i) { return this.storedOf(i) / C.BOX; };
   SP.crates = function () { var n = 0; for (var i = 0; i < P.length; i++) n += this.storedOf(i); return Math.ceil(n / C.BOX - 1e-9); };
@@ -386,7 +473,7 @@ var SD = (function () {
     // 첫날 아침 재고: 하루 반치, 매대 채우고 나머지는 창고
     P.forEach(function (p, i) {
       var v = self.inv[i];
-      var n = Math.round(p.base * (p.perish ? 1.0 : 1.4));
+      var n = Math.round(self.w.base[i] * (p.perish ? 1.0 : 1.4 + 0.5 * (p.cycle - 1)));
       if (p.zone !== 'amb') n = Math.min(n, p.cap);
       for (var k = 0; k < n; k++) {
         var exp = p.shelf_life_days >= 999 ? 9999 : Math.min(p.shelf_life_days, 30) - 1;
@@ -395,9 +482,13 @@ var SD = (function () {
       v.ledger = n;
       v.shelf.sort(function (a, b) { return b - a; });
     });
-    // 전 점장이 남긴 장부 오류: 장부엔 있는데 실물은 없음(같은 날이면 모두 같음)
-    var r = rng(this.w.seed + ':ghost');
-    // 장부가 넉넉해 보여서 자동 발주가 안 나감 → 실사 전까지 매대가 계속 빔
+    this.stats[0] = this.newStats();
+    this.hireDefault();
+  };
+  // 2주차 아침: 지난주 동안 어딘가 장부가 틀어진 품목이 드러남(장부엔 있는데 실물은 없음, 두 가게 같은 품목)
+  SP.injectGhost = function () {
+    if (K.noGhost) return;
+    var self = this, r = rng(this.w.seed + ':ghost'), st = this.st(), n = 0;
     var picks = ['drink', 'instant', 'liquor', 'snack'].map(function (cat) {
       return P.filter(function (p) { return p.category === cat && p.base >= 6; });
     });
@@ -405,12 +496,13 @@ var SD = (function () {
       // 잘 나가고 딴 걸로 잘 안 바꾸는 것 중 하나(찾으러 온 손님이 많아서 비면 티가 남)
       list.sort(function (a, b) { return b.base * (1 - b.sub) - a.base * (1 - a.sub); });
       var p = r.pick(list.slice(0, 2)), v = self.inv[p.idx];
+      var gone = v.shelf.length + v.back.length;
+      st.shrink += gone * p.cost; n += gone;
       v.shelf = []; v.back = [];
-      v.ledger = Math.round(p.base * 2.4) + 2;
+      v.ledger = Math.max(v.ledger, Math.round(self.w.base[p.idx] * 2.4) + 2);
       v.why.init = v.ledger;
     });
-    this.stats[0] = this.newStats();
-    this.hireDefault();
+    this.emit({ type: 'week', big: true, text: '2주차부터 장부가 틀어질 수 있어요. 장부엔 있는데 매대가 비었으면 매대를 눌러 실사해 보세요.' });
   };
   SP.hireDefault = function () {
     this.addStaff('manager', 'counter');
@@ -523,13 +615,14 @@ var SD = (function () {
   // 화면 위 알림(검수·마감 할인). 한 번에 하나
   SP.alert = function () {
     var w = this.w, t = w.t, d = w.day;
-    if (t >= C.DISC_T && !this.discChoice[d]) {
-      var ex = this.expiring();
-      if (ex.n) return { type: 'expire', n: ex.n, cost: ex.cost, items: ex.items };
-    }
     var left = this.deliv.filter(function (l) { return !l.checked; }).length;
     var h = this.helper('check');
     if (left && (t < C.CHECK_UNTIL || h)) return { type: 'check', left: left, total: this.deliv.length, by: h };
+    // 오늘 밤 유통기한이 끝나는 게 있으면 언제든 마감 할인/폐기를 정할 수 있음
+    if (!this.discChoice[d]) {
+      var ex = this.expiring();
+      if (ex.n) return { type: 'expire', n: ex.n, cost: ex.cost, items: ex.items };
+    }
     return null;
   };
   // 오늘 밤 유통기한이 끝나는 것
@@ -550,11 +643,11 @@ var SD = (function () {
     var ex = this.expiring();
     this.discChoice[d] = yes ? 'yes' : 'no';
     if (!yes) {
-      this.emit({ type: 'info', text: auto ? '마감 할인은 안 하기로 했어요. 밤 12시에 남은 건 폐기해요.' : '정가로 둬요. 밤 12시에 남은 건 폐기해요.' });
+      this.emit({ type: 'info', text: '정가로 둬요. 문 닫을 때 남은 건 폐기해요.' });
       return;
     }
     var self = this, r = rng(this.w.seed + ':deal:' + d + ':' + (this.isPlayer ? 'p' : 'a'));
-    var list = this.w.arrivals[this.isPlayer ? 'p' : 'a'], t0 = this.w.t, span = Math.max(30, C.CLOSE - 30 - t0);
+    var list = this.w.arrivals[this.isPlayer ? 'p' : 'a'], t0 = this.w.t, span = Math.max(30, this.closeT() - 30 - t0);
     ex.items.forEach(function (it) {
       self.disc[it.i] = true;
       var k = r.poisson(it.n * C.DEAL_PULL);
@@ -574,18 +667,22 @@ var SD = (function () {
     var p = P[i], d = this.w.day, hist = [], w = this.w;
     // 지난 3일 판매를 날씨 영향 빼고 평균(비 온 날 많이 팔린 걸 평소 수요로 착각하지 않게)
     // 하루 종일 하나도 안 팔린 날은 '없어서 못 판 날'로 보고 뺌(잘 팔리는 품목만)
-    for (var k = Math.max(0, d - 3); k < d; k++) if (this.sales[i][k] != null && !(this.sales[i][k] === 0 && p.base >= 4)) {
+    var B = w.base[i] * (this.night ? w.nightAdd[i] : 1);
+    for (var k = Math.max(0, d - 3); k < d; k++) if (this.sales[i][k] != null && !(this.sales[i][k] === 0 && B >= 4)) {
       var wk = w.weather.actual[k];
-      hist.push(this.sales[i][k] / (wMult(p, wk) * WEATHER[wk].traffic));
+      // 시스템은 날씨와 본사 행사를 알고 그만큼 빼고 봄(행사 때 많이 팔린 걸 평소 수요로 착각하지 않게)
+      // 그날 매대가 비어 못 판 손님 수도 POS 조회로 대략 앎(빈 매대 앞에서 돌아선 몫의 절반만 셈)
+      var miss = this.stats[k] && this.stats[k].soSku ? (this.stats[k].soSku[i] || 0) * 0.5 : 0;
+      hist.push((this.sales[i][k] + miss) / (wMult(p, wk, k) * WEATHER[wk].traffic * w.promoDay(k)[i] * w.dowF(i, k)));
     }
-    // 첫날: 본사가 준 기본값(요일·날씨 모름)
-    if (!hist.length) return p.base;
+    // 첫날: 본사가 준 상권 기본값(요일·날씨 모름)
+    if (!hist.length) return B;
     var sum = hist.reduce(function (a, b) { return a + b; }, 0);
     // 판매 이력이 적으면 기본값 쪽으로 조금 당김(결품 난 날은 판매가 적게 잡히는 것도 현장 그대로)
-    return (sum + p.base * 0.5) / (hist.length + 0.5);
+    return (sum + B * 0.5) / (hist.length + 0.5);
   };
   // 들어오는 날(arr) 기준 추천 수량. method: 'base' 날씨 무시 / 'today' 오늘 날씨 / 'forecast' 그날 예보
-  SP.recommend = function (i, arr, method) {
+  SP.recommend = function (i, arr, method, promoF) {
     var p = P[i], v = this.inv[i], w = this.w, d = w.day;
     var F = this.forecast(i);
     var frac = Math.max(0, Math.min(1, (C.CLOSE - Math.max(C.OPEN, w.t)) / C.DAY_MIN));
@@ -599,13 +696,18 @@ var SD = (function () {
     for (var k = 0; k < all.length; k++) if (all[k] < arr) exp++;
     proj -= Math.min(exp, Math.max(0, v.ledger));
     var m = 1;
-    if (method === 'today') { var wt = w.weather.actual[d]; m = wMult(p, wt) * WEATHER[wt].traffic; }
-    else if (method === 'forecast') { var wf = w.weather.forecast[arr] || 'cloud'; m = wMult(p, wf) * WEATHER[wf].traffic; }
-    var target;
-    // 시스템은 매대 자리를 앎: 냉장·냉동은 자리만큼만, 상온은 매대 꽉 + 하루 반치
-    if (p.zone === 'amb') target = Math.max(F * m * C.AMB_DAYS, Math.min(p.cap, F * m * 3));
+    if (method === 'today') { var wt = w.weather.actual[d]; m = wMult(p, wt, d) * WEATHER[wt].traffic; }
+    else if (method === 'forecast') { w.weather.ensure(arr); var wf = w.weather.forecast[arr] || 'cloud'; m = wMult(p, wf, arr) * WEATHER[wf].traffic; }
+    // 본사 행사: 추천은 기본적으로 행사를 모름(플레이어가 대비). AI는 단계만큼 반영
+    var pf = promoF != null ? promoF : this.ai ? [0, 0, 0.3, 1][this.ai] : 0;
+    if (pf) { var pm = 0; for (var cd = arr; cd < arr + cyc(p); cd++) pm += w.promoDay(cd)[i]; m *= 1 + (pm / cyc(p) - 1) * pf; }
+    var target, cov = cyc(p), df = 0;
+    for (var cd2 = arr; cd2 < arr + cov; cd2++) df += w.dowF(i, cd2);
+    m *= df / cov;   // 요일(주말·금요일 술)은 시스템이 앎
+    // 시스템은 매대 자리를 앎: 냉장·냉동은 자리만큼만, 상온은 매대 꽉 + 다음 입고까지 + 하루
+    if (p.zone === 'amb') target = Math.max(F * m * (cov + 0.7), Math.min(p.cap, F * m * (cov + 1.2)));
     else if (p.perish) target = Math.min(p.cap, F * m * C.PERISH_TGT);
-    else target = Math.min(p.cap, F * m * (p.zone === 'frozen' ? 2 : 1.4));
+    else target = Math.min(p.cap, F * m * (p.zone === 'frozen' ? cov + 1 : 1.4));
     var q = Math.max(0, Math.round(target - Math.max(0, proj)));
     if (p.zone !== 'amb') {
       // 냉장·냉동은 자리가 끝: 덜 팔려도 넘치지 않게(장부 기준, 판매는 넉넉히 덜 잡음)
@@ -643,20 +745,24 @@ var SD = (function () {
   SP.orderDay = function () {   // 지금 고칠 수 있는 발주서가 들어오는 날
     var d = this.w.day;
     var arr = this.w.t < C.CUTOFF ? d + 1 : d + 2;
-    return arr < C.DAYS ? arr : null;
+    return arr;
   };
+  // 이 품목을 arr 아침 입고로 시킬 수 있는 날인지(발주 주기)
+  SP.orderable = function (i, arr) { var p = P[i], od = arr - 1, c = cyc(p); return ((od - p.phase) % c + c) % c === 0; };
+  SP.nextOrderArr = function (i, arr) { for (var a = arr; a < arr + 4; a++) if (this.orderable(i, a)) return a; return arr; };
   SP.orderQty = function (i, arr) {
+    if (!this.orderable(i, arr)) return 0;
     var o = this.override[arr];
     if (o && o[i] != null) return o[i];
-    return this.recommend(i, arr, this.ai === 2 ? 'today' : this.ai === 3 ? 'forecast' : 'base');
+    return this.recommend(i, arr, this.ai === 3 || this.perks.forecast ? 'forecast' : 'base');
   };
   SP.setOrder = function (i, arr, q) {
+    if (!this.orderable(i, arr)) return;
     if (!this.override[arr]) this.override[arr] = {};
     this.override[arr][i] = Math.max(0, Math.min(99, q));
   };
   SP.lockOrder = function () {
     var arr = this.w.day + 1;
-    if (arr >= C.DAYS) return;
     var self = this;
     this.orders[arr] = P.map(function (p, i) { return self.orderQty(i, arr); });
     var n = this.orders[arr].reduce(function (a, b) { return a + b; }, 0);
@@ -672,7 +778,7 @@ var SD = (function () {
       var q = o[i], roll = rr(), part = rr(); if (!q) continue;
       var p = P[i], v = this.inv[i];
       // 입고 오류는 드묾: 한 줄에서 일부가 덜 옴
-      var short = roll < C.MISS_P ? Math.max(1, Math.min(q, Math.round(q * (0.3 + part * 0.5)))) : 0;
+      var short = this.w.rule('ledger') && roll < C.MISS_P ? Math.max(1, Math.min(q, Math.round(q * (0.3 + part * 0.5)))) : 0;
       var got = q - short, thrown = 0;
       var exp = p.shelf_life_days >= 999 ? 9999 : d + p.shelf_life_days - 1;
       if (p.zone !== 'amb') {
@@ -683,7 +789,7 @@ var SD = (function () {
       }
       for (var k = 0; k < got - thrown; k++) v.back.push(exp);
       v.ledger += q - thrown;
-      this.deliv.push({ i: i, ordered: q, got: got, checked: false });
+      this.deliv.push({ i: i, ordered: q, got: got, checked: !this.w.rule('ledger') });
     }
     var self = this;
     ['cold', 'frozen'].forEach(function (z) {
@@ -705,7 +811,7 @@ var SD = (function () {
     this.staff = this.staff.filter(function (s) { return s.kind !== 'temp'; });
     this.staff.forEach(function (s, k) {
       s.x = L.back.x - k * 0.6; s.y = L.back.y; s.path = []; s.state = 'idle'; s.carry = []; s.reg = -1; s.errand = null; s.away = false;
-      if (d > 0) s.energy = Math.min(100, s.energy + C.E_NIGHT);
+      if (d > 0) s.energy = Math.min(100, s.energy + C.E_NIGHT + (self.perks.rest ? 15 : 0));
     });
     this.customers = []; this.queue = [];
     this.regs.forEach(function (R) { R.busy = null; R.t = 0; });
@@ -715,6 +821,8 @@ var SD = (function () {
     // 분실 일정
     var r = rng(this.w.seed + ':shrink:' + d);
     this.shrinkPlan = [];
+    if (d === C.WEEK) this.injectGhost();
+    if (!this.w.rule('ledger')) { if (this.ai) this.aiMorning(); return; }
     var mult = (this.cctv ? 0.4 : 1) * (this.kiosk ? 1.3 : 1);
     P.forEach(function (p, i) {
       var pr = C.SHRINK_P[p.shrink] * mult;
@@ -747,10 +855,10 @@ var SD = (function () {
       st.expWaste += n;
       v.fifo = 0;
       n += late;
-      if (n) { st.waste += n * p.cost; st.wasteUnits += n; v.ledger = Math.max(0, v.ledger - n); }
+      if (n) { st.waste += n * p.cost; st.wasteUnits += n; v.ledger = Math.max(0, v.ledger - n); st.wasteSku = st.wasteSku || {}; st.wasteSku[i] = (st.wasteSku[i] || 0) + n; }
     });
     // 통로에 밤새 쌓인 상자: 치이고 섞이며 몇 개가 없어짐(장부는 그대로)
-    var ai = this.aisle(), rl = rng(this.w.seed + ':aisle:' + d + (this.isPlayer ? 'p' : 'a'));
+    var ai = this.w.rule('storage') ? this.aisle() : 0, rl = rng(this.w.seed + ':aisle:' + d + (this.isPlayer ? 'p' : 'a'));
     for (var b = 0; b < ai; b++) {
       if (rl() > 0.5) continue;
       var cand = P.filter(function (p) { return p.zone === 'amb' && self.inv[p.idx].back.length; });
@@ -764,7 +872,7 @@ var SD = (function () {
   };
   SP.profit = function (d) {
     var s = this.stats[d]; if (!s) return 0;
-    return s.sales - s.cogs - s.waste - s.shrink - s.missBilled - s.labor - s.fees - (s.intel || 0) - (s.complaintCost || 0);
+    return s.sales - s.cogs - s.waste - s.shrink - s.missBilled - s.labor - s.fees - (s.intel || 0) - (s.complaintCost || 0) + (s.bonus || 0);
   };
   SP.totalProfit = function () { var t = 0; for (var d = 0; d < this.stats.length; d++) t += this.profit(d); return t; };
   // 주(0부터) 합계: 순이익·매출·결품률·폐기·떠난 손님
@@ -779,6 +887,44 @@ var SD = (function () {
     }
     o.so = o.attempts ? o.stockouts / o.attempts : 0;
     return o;
+  };
+  // ---------- 투자: 공사·준비 시간이 지나야 들어옴 ----------
+  SP.startBuild = function (key) {
+    if (this[key] || this.build) return false;
+    this.build = { key: key, left: C.BUILD[key], total: C.BUILD[key] };
+    return true;
+  };
+  SP.cancelBuild = function () { this.build = null; };
+  SP.removeInvest = function (key) { this[key] = false; };
+  SP.tickBuild = function (dt) {
+    var b = this.build; if (!b) return;
+    b.left -= dt;
+    if (b.left > 0) return;
+    this.build = null; this[b.key] = true;
+    var fee = { kiosk: C.KIOSK_FEE, cctv: C.CCTV_FEE, rack: C.RACK_FEE }[b.key];
+    if (fee) this.st().fees += fee;
+    this.emit({ type: 'built', big: true, key: b.key, text: INV_DONE[b.key] });
+  };
+  // ---------- 주간 결산 보상 ----------
+  SP.rewardOptions = function (wk) {
+    var self = this, w = this.w, r = rng(w.seed + ':reward:' + wk + ':' + (this.isPlayer ? 'p' : 'a'));
+    var pool = Object.keys(REWARDS).filter(function (k) {
+      if (k === 'grant') return true;
+      if (k === 'fan') return w.fans.some(function (f) { return f.own === (self.isPlayer ? 'p' : 'a') && f.at !== f.own; });
+      return !self.perks[k];
+    });
+    var out = [];
+    while (out.length < 3 && pool.length) out.push(pool.splice(Math.floor(r() * pool.length), 1)[0]);
+    return out;
+  };
+  SP.takeReward = function (key) {
+    var self = this, w = this.w, me = this.isPlayer ? 'p' : 'a';
+    if (key === 'grant') { this.stats[w.day].bonus = (this.stats[w.day].bonus || 0) + C.GRANT; }
+    else if (key === 'fan') {
+      var f = w.fans.filter(function (x) { return x.own === me && x.at !== me; })[0];
+      if (f) { f.at = me; f.hearts = 3; f.streak = 0; }
+    } else this.perks[key] = true;
+    this.emit({ type: 'reward', big: true, text: '주간 보상: ' + REWARDS[key].name + '. ' + REWARDS[key].desc });
   };
   // 길 건너에서 본 이 가게(대략). from = 보러 간 가게
   SP.lookReport = function (from) {
@@ -804,12 +950,15 @@ var SD = (function () {
 
   // ---------- 매 틱 ----------
   SP.tick = function (dt) {
-    var w = this.w, t = w.t, st = this.st();
-    // 인건비
-    for (var k = 0; k < this.staff.length; k++) {
+    var w = this.w, t = w.t, st = this.st(), open = t < this.closeT();
+    // 인건비(문 연 동안만, 밤 10시 넘으면 1.5배)
+    if (open || this.customers.length) for (var k = 0; k < this.staff.length; k++) {
       var s = this.staff[k];
-      if (s.kind !== 'manager') st.labor += C.WAGE / 60 * dt;
+      if (s.kind !== 'manager') st.labor += C.WAGE / 60 * dt * (t > C.SHUT ? C.NIGHT_PAY : 1);
     }
+    if (open && !this.wasOpen) this.wasOpen = true;
+    if (!open && this.wasOpen) { this.wasOpen = false; this.emit({ type: 'close', text: SD_fmt(this.closeT()) + ' 문을 닫았어요. 남은 손님만 계산하고 마감해요.' }); }
+    this.tickBuild(dt);
     // 단기 알바 퇴근
     for (k = this.staff.length - 1; k >= 0; k--) {
       var s2 = this.staff[k];
@@ -826,17 +975,26 @@ var SD = (function () {
       }
       if (gone) { st.shrink += gone * P[e.i].cost; this.addWhy(e.i, 'shrink', gone); }
     }
-    // 마감 할인: AI는 바로 정하고, 플레이어가 안 고르면 21시에 '남으면 폐기'로
+    // 마감 할인: 플레이어는 언제든 정함(안 정하면 남은 건 밤에 폐기). AI는 저녁 7시에 정함
     var dd = w.day;
-    if (!this.discChoice[dd] && t >= C.DISC_T) {
+    if (this.ai && !this.discChoice[dd] && t >= C.DISC_T) {
       if (!this.expiring().n) this.discChoice[dd] = 'none';
-      else if (this.ai) this.aiDiscount();
-      else if (t >= C.DISC_LAST) this.decideDiscount(false, true);
+      else this.aiDiscount();
     }
     var ai0 = this.aisle(); if (ai0 > st.aisleMax) st.aisleMax = ai0;
     // 손님 도착
     var arr = w.arrivals[this.isPlayer ? 'p' : 'a'];
-    while (arr.length && arr[0].t <= t) this.spawn(arr.shift());
+    while (arr.length && arr[0].t <= t) {
+      var a = arr.shift();
+      if (open) { this.spawn(a); continue; }
+      // 문 닫은 뒤 온 손님: 길 건너가 열려 있으면 그리로 감(심야 손님)
+      var other = w.other(this);
+      if (!a.cross && !a.deal && !a.moved && t < other.closeT()) {
+        var ol = w.arrivals[other.isPlayer ? 'p' : 'a'];
+        ol.push({ t: t + 3, want: a.want, look: a.look, fan: a.fan, moved: true });
+        ol.sort(function (x, y) { return x.t - y.t; });
+      }
+    }
     if (this.ai) this.aiTick();
     this.tickStaff(dt);
     this.tickCustomers(dt);
@@ -863,7 +1021,8 @@ var SD = (function () {
   SP.spawn = function (a) {
     var c = { id: this.nextId++, want: a.want.slice(), orig: a.want.slice(), got: [], x: L.door.x + (this.r() - 0.5) * 0.8, y: L.door.y,
       path: [], state: 'in', timer: 0, failed: 0, look: a.look, cross: !!a.cross, bubble: null, anim: this.r() * 4,
-      wanted: a.want.length, deal: !!a.deal };
+      wanted: a.want.length, deal: !!a.deal, fan: a.fan || null };
+    if (a.moved) { this.st().nightIn = (this.st().nightIn || 0) + 1; }
     if (a.cross) {
       this.st().crossIn++; c.bubble = { text: '건너편엔 없더라고요', until: this.w.t + 25 };
       if (this.isPlayer && !(this.lastCrossMsg > this.w.t - 40)) {
@@ -874,8 +1033,8 @@ var SD = (function () {
     this.st().customers++;
     this.customers.push(c);
     // 통로에 상자가 쌓여 있으면 그냥 돌아가는 손님이 생김
-    var ai = this.aisle();
-    if (ai && !a.deal && this.r() < Math.min(C.AISLE_MAX, ai * C.AISLE_P)) {
+    var ai = this.w.rule('storage') ? this.aisle() : 0;
+    if (ai && !a.deal && !a.fan && this.r() < Math.min(C.AISLE_MAX, ai * C.AISLE_P)) {
       if (this.isPlayer) c.bubble = { text: '통로가 막혔네…', until: this.w.t + 25, bad: true };
       this.st().lostAisle++;
       if (this.isPlayer && !(this.lastAisleMsg > this.w.t - 60)) { this.lastAisleMsg = this.w.t; this.emit({ type: 'aisle', text: '창고가 넘쳐 통로에 상자 ' + ai + '개가 쌓였어요. 손님이 길이 막혀 돌아갔어요.' }); }
@@ -906,7 +1065,7 @@ var SD = (function () {
         // 줄 자리로 당겨 서기
         var qi = this.queue.indexOf(c);
         var tx = L.queue.x + qi * L.queue.dx, ty = L.queue.y;
-        var dx = tx - c.x; if (Math.abs(dx) > 0.02) c.x += Math.sign(dx) * Math.min(Math.abs(dx), C.CUST_SPEED * dt);
+        var dx = tx - c.x; if (Math.abs(dx) > 0.02) c.x += Math.sign(dx) * Math.min(Math.abs(dx), C.CUST_SPEED * 3 * dt);   // 줄은 한 걸음씩 금방 당겨 섬
         c.y = ty;
       }
       if (c.bubble && w.t > c.bubble.until) c.bubble = null;
@@ -920,9 +1079,18 @@ var SD = (function () {
       else { c.state = 'exit'; c.path = exitPath(c); }
       return;
     }
+    var promo = this.w.promoType(i), alive0 = this.shelfAlive(i);
+    // 행사 상품이 매대에 조금만 깔려 있으면 행사를 못 보고 지나치는 손님이 생김(행사로 늘어난 몫의 절반)
+    if (promo && alive0 > 0 && alive0 < P[i].cap * 0.3 && !c.fan && c.orig[0] === i && this.r() < (1 - 1 / this.w.promoDay(this.w.day)[i]) * 0.5) {
+      st.promoMissed = (st.promoMissed || 0) + 1; st.promoMissSku = i;
+      if (c.want.length) { c.path = route(c, P[c.want[0]].stand); c.state = 'toShelf'; return; }
+      if (!c.got.length) { c.state = 'exit'; c.path = exitPath(c); return; }
+      c.path = route(c, { x: L.queue.x + Math.min(this.queue.length, C.QUEUE_MAX - 1) * L.queue.dx, y: L.queue.y }); c.state = 'toQueue'; return;
+    }
     st.attempts++;
     st.catAtt = st.catAtt || {}; st.catAtt[p.category] = (st.catAtt[p.category] || 0) + 1;
     var e = this.takeAlive(v.shelf);
+    if (c.fan) this.fanVisit(c, e != null);
     if (e == null) {
       st.catSO = st.catSO || {}; st.catSO[p.category] = (st.catSO[p.category] || 0) + 1;
       // 결품 원인: 창고(검수대)엔 있는데 안 채움 / 장부엔 있는데 실물 없음 / 아예 모자람
@@ -939,7 +1107,7 @@ var SD = (function () {
       var self = this, done = false;
       // 결품 때 손님 행동(FMI/GMA 2002 세계 결품 연구): 다른 상품으로 대체 45%(다른 브랜드 26 + 같은 브랜드 다른 용량 19),
       // 다른 가게에서 삼 31%, 나중에 삼 15%, 안 삼 9%. 대체할 게 없는 품목(우산·휴지 등)은 대체 몫이 다른 가게·포기로 감
-      var roll = this.r(), canSub = p.sub > 0;
+      var roll = this.r(), canSub = p.sub > 0 && !c.fan && !promo;   // 단골은 그 상품만, 행사 보고 온 손님은 행사 상품만 찾음
       if (canSub && roll < C.OOS_SUB) {
         var ok = subs.filter(function (q) { return self.shelfAlive(q.idx) > 0; });
         if (ok.length) { var q = ok[Math.floor(this.r() * ok.length)], qe = this.takeAlive(this.inv[q.idx].shelf); c.got.push({ i: q.idx, e: qe, disc: !!this.disc[q.idx] && qe <= this.w.day }); done = true; }
@@ -949,11 +1117,14 @@ var SD = (function () {
         if (!c.lastMiss) c.lastMiss = i;
         var rest = canSub ? (roll - C.OOS_SUB) / (1 - C.OOS_SUB) : roll;
         // 다른 가게로: 사러 온 그 물건(첫 번째)이면 다른 것도 안 사고 길 건너로 감
-        if (rest >= 0 && rest < C.OOS_ELSE && !c.cross) {
+        // 행사 상품이 없으면 더 실망해서 길 건너로 더 많이 감. 다른 가게로 가는 비율도 주마다 조금씩 다름
+        var goP = Math.min(0.95, C.OOS_ELSE * this.w.mods(this.w.week()).oos * (promo ? 1.4 : 1));
+        if (rest >= 0 && rest < goP && !c.cross) {
           c.goElse = i;
           if (!c.got.length && c.orig && c.orig[0] === i) c.want = [];
         }
-        if (this.isPlayer && this.r() < 0.6) c.bubble = { text: josa(shortName(p), '이', '가') + ' 없네…', until: this.w.t + 22, bad: true };
+        if (this.isPlayer && !c.fan && this.r() < 0.6) c.bubble = { text: (promo ? '행사 ' : '') + josa(shortName(p), '이', '가') + ' 없네…', until: this.w.t + 22, bad: true };
+        if (promo) st.promoSO = (st.promoSO || 0) + 1;
       }
     }
     if (c.want.length) {
@@ -964,6 +1135,32 @@ var SD = (function () {
     // 줄 끝으로 걸어감. 도착해서 줄을 보고 설지 말지 정함
     c.path = route(c, { x: L.queue.x + Math.min(this.queue.length, C.QUEUE_MAX - 1) * L.queue.dx, y: L.queue.y });
     c.state = 'toQueue';
+  };
+  // 단골: 찾던 상품이 없으면 실망(세 번이면 길 건너로), 있으면 조금씩 회복
+  SP.fanVisit = function (c, ok) {
+    var f = this.w.fanById(c.fan), st = this.st(), w = this.w;
+    if (!f) return;
+    if (ok) {
+      f.streak = (f.streak || 0) + 1;
+      if (f.hearts < 3 && f.streak >= 4) { f.hearts++; f.streak = 0; if (this.isPlayer) c.bubble = { text: '역시 여기!', until: w.t + 25 }; }
+      return;
+    }
+    f.streak = 0; f.hearts--;
+    st.fanMiss = (st.fanMiss || 0) + 1;
+    if (f.hearts > 0) {
+      if (this.isPlayer) {
+        c.bubble = { text: '또 없네… ' + '♥'.repeat(f.hearts), until: w.t + 30, bad: true };
+        this.emit({ type: 'fan', big: true, sku: f.i, text: f.label + ' 손님이 ' + josa(P[f.i].name, '을', '를') + ' 못 사고 실망했어요(남은 믿음 ' + f.hearts + '/3).' });
+      }
+      return;
+    }
+    // 세 번 실망: 길 건너 가게 단골이 됨
+    var other = w.other(this);
+    f.at = other.isPlayer ? 'p' : 'a'; f.hearts = 3; f.streak = 0;
+    if (this.isPlayer) {
+      c.bubble = { text: '이제 건너편 갈래요', until: w.t + 30, bad: true };
+      this.emit({ type: 'fanLost', big: true, sku: f.i, text: f.label + ' 손님이 세 번 실망하고 길 건너 단골이 됐어요.' });
+    } else w.me.emit({ type: 'fanWon', big: true, sku: f.i, text: '길 건너 ' + f.label + ' 손님이 거기서 세 번 허탕 치고 우리 단골이 됐어요.' });
   };
   SP.leave = function (c, why) {
     var st = this.st(), self = this;
@@ -1022,7 +1219,7 @@ var SD = (function () {
         R.busy = c; c.state = 'pay';
         var spot = r < 2 ? L.registers[r] : L.kiosk;
         c.x = spot.x; c.y = spot.y;
-        R.t = (C.CASH_BASE + C.CASH_PER_ITEM * c.got.length) * (r === 2 ? C.KIOSK_SLOW : 1) / (r < 2 ? eff(this.cashier[r]) : 1);
+        R.t = (C.CASH_BASE + C.CASH_PER_ITEM * c.got.length) * (r === 2 ? C.KIOSK_SLOW : 1) / (r < 2 ? eff(this.cashier[r]) : 1) * (this.perks.counter ? 0.85 : 1);
       }
     }
   };
@@ -1031,9 +1228,14 @@ var SD = (function () {
     c.got.forEach(function (g) {
       var i = g.i, p = P[i];
       // 기력이 바닥난 직원은 가끔 안 찍음: 물건은 나갔는데 돈도 장부도 그대로
-      if (cashier && cashier.energy < C.E_SPENT && self.r() < C.SCAN_SLIP) { st.shrink += p.cost; st.scanSlip++; self.addWhy(i, 'scan', 1); if (self.isPlayer && !cashier.bubble) cashier.bubble = { text: '어, 삑 했나…', until: self.w.t + 20 }; return; }
-      var price = g.disc ? Math.round(p.price * (1 - C.DISC) / 10) * 10 : p.price;
-      st.sales += price; st.cogs += p.cost; st.units++;
+      if (cashier && cashier.energy < C.E_SPENT && self.w.rule('ledger') && self.r() < C.SCAN_SLIP) { st.shrink += p.cost; st.scanSlip++; self.addWhy(i, 'scan', 1); if (self.isPlayer && !cashier.bubble) cashier.bubble = { text: '어, 삑 했나…', until: self.w.t + 20 }; return; }
+      var price = g.disc ? Math.round(p.price * (1 - C.DISC) / 10) * 10 : p.price, cost = p.cost;
+      var pt = self.w.promoType(i);
+      if (pt && !g.disc) {   // 행사 값: 파는 값은 내려가고 제조사 지원으로 원가도 조금 내려감
+        price = Math.round(p.price * C.PROMO_TYPES[pt].price / 10) * 10; cost = Math.round(p.cost * C.PROMO_TYPES[pt].cost);
+        st.promoUnits = (st.promoUnits || 0) + 1;
+      }
+      st.sales += price; st.cogs += cost; st.units++;
       if (g.disc) { st.discUnits = (st.discUnits || 0) + 1; st.discSales = (st.discSales || 0) + price; }
       self.inv[i].ledger--;
       self.sales[i][self.w.day] = (self.sales[i][self.w.day] || 0) + 1;
@@ -1051,7 +1253,7 @@ var SD = (function () {
       if (s.bubble && this.w.t > s.bubble.until) s.bubble = null;
       // 기력: 쉬면 차고, 손이 바쁘면 많이, 자리만 지키면 조금 줄어듦
       var busy = s.path.length > 0 || (s.state === 'work' && !(s.task === 'counter' && !s.errand && !(s.reg >= 0 && this.regs[s.reg].busy)));
-      if (s.state === 'rest') s.energy = Math.min(100, s.energy + C.E_REST * dt);
+      if (s.state === 'rest') s.energy = Math.min(100, s.energy + C.E_REST * (this.perks.rest ? 1.5 : 1) * dt);
       else s.energy = Math.max(0, s.energy - (busy ? C.E_WORK : C.E_IDLE) * dt);
       if (s.state === 'leaving') { if (move(s, C.STAFF_SPEED * dt)) this.staff.splice(k, 1); continue; }
       var sp = C.STAFF_SPEED * (0.75 + 0.25 * eff(s)) * (s.errand ? 1.5 : 1) * dt;   // 검수·실사는 잠깐 다녀오는 일이라 서두름
@@ -1106,9 +1308,10 @@ var SD = (function () {
       if (dist(s, p.stand) > 0.1) { s.path = route(s, p.stand); s.state = 'walk'; return; }
       s.state = 'work';
       s.timer += dt;
-      while (s.timer >= C.SHELVE_MIN && s.carry.length && s.carry[0].i === i) {
+      var smin = C.SHELVE_MIN * (this.perks.shelve ? 0.8 : 1);
+      while (s.timer >= smin && s.carry.length && s.carry[0].i === i) {
         if (v.shelf.length >= p.cap) { v.back.push(s.carry.shift().e); continue; }
-        s.timer -= C.SHELVE_MIN; this.place(i, s.carry.shift().e, s);
+        s.timer -= smin; this.place(i, s.carry.shift().e, s);
       }
       if (!s.carry.length) { s.carryIdx = null; s.carryCat = null; s.timer = 0; }
       return;
@@ -1214,14 +1417,15 @@ var SD = (function () {
     var m = this.staff.filter(function (s) { return s.kind === 'manager'; })[0];
     if (m) this.assign(m, 'counter');
     if (alba) this.assign(alba, 'shelve');
-    if (this.deliv.length) this.sendCheck();   // 입고 오면 알바가 먼저 검수
+    if (this.ai >= 2 && this.deliv.some(function (l) { return !l.checked; })) this.sendCheck();   // 경력부터: 입고 오면 알바가 먼저 검수
   };
   SP.aiTick = function () {
     var alba = this.staff.filter(function (s) { return s.kind === 'alba'; })[0];
     if (!alba || alba.errand) return;
     var t = this.w.t, q = this.queue.length;
     // 오후 한가할 때 알바를 잠깐 쉬게 함(경력 점장은 가끔 잊음)
-    if (alba.task === 'shelve' && this.w.day % 2 === 0 && t >= 14 * 60 && t < 15.5 * 60 && q <= 1 && !alba.carry.length && alba.energy < 80) { this.assign(alba, 'rest'); return; }
+    var restDay = this.ai === 3 || (this.ai === 2 && this.w.day % 2 === 0);
+    if (alba.task === 'shelve' && restDay && t >= 14 * 60 && t < 15.5 * 60 && q <= 1 && !alba.carry.length && alba.energy < 80) { this.assign(alba, 'rest'); return; }
     if (alba.task === 'rest' && (t >= 15.5 * 60 || q >= 3 || alba.energy >= 95)) { this.assign(alba, 'shelve'); return; }
     // 줄이 길면 계산대, 줄이 줄면 다시 진열
     if (alba.task === 'shelve' && q >= 4 && !alba.carry.length) this.assign(alba, 'counter');
@@ -1231,11 +1435,12 @@ var SD = (function () {
   SP.aiDiscount = function () {
     var ex = this.expiring(), self = this, share = (C.CLOSE - this.w.t) / C.DAY_MIN * 1.1, expect = 0;
     ex.items.forEach(function (it) { expect += Math.min(it.n, self.forecast(it.i) * share); });
-    this.decideDiscount(ex.n > expect * 1.4);
+    this.decideDiscount(ex.n > expect * (this.ai === 1 ? 2.5 : 1.4));
   };
   SP.aiNight = function () {
-    // 사흘에 한 번, 문 닫고 전 품목 실사(알바 1시간 연장 근무)
-    if ((this.w.day + 1) % 3 === 0) {
+    // 문 닫고 전 품목 실사(알바 1시간 연장 근무): 신입 7일, 경력 5일, 본사 자동발주는 이틀마다
+    var every = [0, 7, 5, 2][this.ai];
+    if (this.w.rule('ledger') && (this.w.day + 1) % every === 0) {
       var self = this;
       P.forEach(function (p, i) { var v = self.inv[i]; v.ledger = v.shelf.length + v.back.length; v.why = {}; });
       this.st().labor += C.WAGE;
@@ -1276,12 +1481,32 @@ var SD = (function () {
   // ---------- 세계(두 가게, 같은 동네) ----------
   function World(seed, opts) {
     opts = opts || {};
+    var self = this;
     this.seed = seed;
+    this.area = AREAS[opts.area] ? opts.area : 'home';
+    this.aiLevel = opts.aiLevel || 2;
     this.day = 0; this.t = C.OPEN;
     this.weather = makeWeather(seed);
     this.startDow = opts.startDow != null ? opts.startDow : 1;
+    this.base = P.map(function (p) { return areaBase(p, self.area); });
+    // 심야 영업을 하면 늘어나는 몫(밤 10시~자정)
+    this.nightAdd = P.map(function (p, i) {
+      var a = AREAS[self.area], hs = 0, hn = 0;
+      for (var h = 0; h < 17; h++) { var v = p.shape[h] * a.hour(h + 7); if (h < 15) hs += v; else hn += v * (NIGHT_CAT[p.category] || 0.6); }
+      return hs ? (hs + hn) / hs : 1;
+    });
+    this.fans = [];
+    ['p', 'a'].forEach(function (own) {
+      FANS[self.area].forEach(function (f, k) {
+        var pr = P.filter(function (x) { return x.id === f.id; })[0];
+        self.fans.push({ id: own + k, label: f.label, i: pr.idx, h: f.h, on: f.on || null, own: own, at: own, hearts: 3, streak: 0 });
+      });
+    });
+    this.missionLog = {};
+    this.cache = {};
     this.me = new Store(this, { isPlayer: true, name: '내 가게', rngKey: 'p' });
-    this.ai = new Store(this, { ai: 2, name: 'AI 가게', rngKey: 'a' });
+    this.ai = new Store(this, { ai: this.aiLevel, name: 'AI 가게', rngKey: 'a' });
+    if (this.aiLevel === 3) this.ai.night = true;
     this.arrivals = { p: [], a: [] };
     this.dayOver = false; this.over = false;
     this.me.init(); this.ai.init();
@@ -1290,11 +1515,144 @@ var SD = (function () {
   var WP = World.prototype;
   WP.other = function (s) { return s === this.me ? this.ai : this.me; };
   WP.dow = function (d) { return dowOf(this.startDow, d == null ? this.day : d); };
+  // 요일 흐름(상권 요일 × 술 금·토). 본사 시스템도 아는 달력 정보
+  WP.dowF = function (i, d) {
+    var a = AREAS[this.area], dw = 0;
+    for (var k = 0; k < 7; k++) dw += (a.dow[k] || 1) / 7;
+    var dow = this.dow(d), p = P[i];
+    var liq = p.category === 'liquor' ? (dowMult(p, dow) / (1 + 0.3 * 2 / 7)) : 1;
+    return (a.dow[dow] || 1) / dw * liq;
+  };
+  WP.fanById = function (id) { for (var k = 0; k < this.fans.length; k++) if (this.fans[k].id === id) return this.fans[k]; return null; };
+  WP.fansAt = function (who) { return this.fans.filter(function (f) { return f.at === who; }); };
+  // 주차별로 풀리는 규칙: 1주 계산·진열·발주 → 2주 장부·실사 → 3주 창고·날씨 → 4주 길 건너 행사
+  WP.rule = function (k, d) {
+    var wk = this.week(d);
+    if (k === 'promo' || k === 'ledger') return wk >= 1;
+    if (k === 'storage') return wk >= 2;
+    if (k === 'aipromo') return wk >= 3;
+    return true;
+  };
+  // 주마다 조금씩 다른 조건(손님 수·카테고리 인기·결품 때 다른 가게로 가는 비율)
+  WP.mods = function (wk) {
+    var key = 'mods' + wk; if (this.cache[key]) return this.cache[key];
+    var r = rng(this.seed + ':mods:' + wk), cat = {};
+    CATS.forEach(function (c) { cat[c.id] = 0.93 + r() * 0.14; });
+    var o = { traffic: wk === 0 ? 1 : 0.95 + r() * 0.1, cat: cat, oos: wk === 0 ? 1 : 0.85 + r() * 0.3 };
+    if (K.flatMods) { o.traffic = 1; o.oos = 1; CATS.forEach(function (c) { cat[c.id] = 1; }); }
+    return (this.cache[key] = o);
+  };
+  // 그 주 본사 행사(지난주 말에 공지). 반응 = 기본 × 상황, 이유도 같이
+  WP.promosOf = function (wk) {
+    if (wk < 1 || K.noPromo) return [];
+    var key = 'promo' + wk; if (this.cache[key]) return this.cache[key];
+    var self = this, picks = pickPromos(this.seed, wk), prev1 = wk >= 2 ? pickPromos(this.seed, wk - 1) : [], prev2 = wk >= 3 ? pickPromos(this.seed, wk - 2) : [];
+    function had(list, i) { return list.some(function (x) { return x.i === i; }); }
+    var out = picks.map(function (x) {
+      var p = P[x.i], why = [], f = 1;
+      var area = (AREA_PROMO[self.area] || {})[p.category] || 1;
+      if (area > 1.05) why.push(AREAS[self.area].name + '라 ' + CATS[CAT_IDX[p.category]].name + ' 행사에 반응이 커요');
+      if (area < 0.95) why.push(AREAS[self.area].name + '라 ' + CATS[CAT_IDX[p.category]].name + ' 행사 반응이 약해요');
+      var same = picks.filter(function (y) { return P[y.i].category === p.category; }).length;
+      var overlap = 1 / (1 + 0.4 * (same - 1));
+      if (same > 1) why.push('같은 칸에 행사가 ' + same + '개라 나눠 먹어요');
+      var rep = had(prev1, x.i) ? 0.6 : had(prev2, x.i) ? 0.8 : 1;
+      if (rep < 1) why.push(rep < 0.7 ? '지난주에도 한 행사라 반응이 약해요' : '2주 전에 한 행사라 반응이 조금 약해요');
+      var k = C.PROMO_TYPES[x.type].k;
+      f = ELAS[p.category] * (p.buy === '충동' ? 1.1 : 1) * area * k * overlap * rep * x.noise;
+      if (K.flatPromo) { f = 0.6; why = []; }   // 비교용: 늘 같은 반응
+      return { i: x.i, type: x.type, lift: 1 + f, why: why };
+    });
+    return (this.cache[key] = out);
+  };
+  WP.promoType = function (i, d) {
+    var ps = this.promosOf(this.week(d));
+    for (var k = 0; k < ps.length; k++) if (ps[k].i === i) return ps[k].type;
+    return null;
+  };
+  // 길 건너 행사(4주차부터): 날마다 씨앗으로 정함
+  WP.aiPromo = function (d) {
+    if (!this.rule('aipromo', d)) return null;
+    var key = 'aip' + d; if (key in this.cache) return this.cache[key];
+    var r = rng(this.seed + ':aipromo:' + d);
+    var cat = r() < 0.45 ? r.pick(['snack', 'drink', 'instant', 'liquor', 'icecream']) : null;
+    return (this.cache[key] = cat);
+  };
+  // 그날 품목별 수요 배율(행사·잠식·행사 뒤 주춤·주별 흔들림). 날씨·요일·상권은 손님 흐름에서 따로 곱함
+  WP.promoDay = function (d) {
+    var key = 'pd' + d; if (this.cache[key]) return this.cache[key];
+    var self = this, wk = this.week(d), ps = this.promosOf(wk), prev = this.promosOf(wk - 1), mods = this.mods(wk);
+    var dow = this.dow(d); this.weather.ensure(d); var wt = this.weather.actual[d];
+    var aip = this.aiPromo(d);
+    var m = P.map(function (p) { return mods.cat[p.category]; });
+    var inCat = {};
+    ps.forEach(function (x) {
+      var p = P[x.i], extra = x.lift - 1;
+      if (K.flatPromo) { m[x.i] *= x.lift; return; }
+      // 그날 상황: 주말엔 과자·술 행사가 더 먹히고, 더운 날 음료·아이스크림, 비 오면 조금 약해짐
+      if ((dow === 5 || dow === 6) && (p.category === 'snack' || p.category === 'liquor')) extra *= 1.15;
+      if (wt === 'heat' && (p.category === 'drink' || p.category === 'icecream')) extra *= 1.2;
+      if (wt === 'rain') extra *= 0.85;
+      if (aip === p.category) extra *= 0.75;   // 길 건너도 같은 칸 행사
+      m[x.i] *= 1 + extra;
+      inCat[p.category] = (inCat[p.category] || 0) + extra;
+    });
+    P.forEach(function (p, i) {
+      if (inCat[p.category] && !ps.some(function (x) { return x.i === i; })) m[i] *= Math.max(0.82, 1 - 0.1 * inCat[p.category]);   // 같은 칸 다른 상품은 덜 팔림
+      if (d % C.WEEK < 3 && prev.some(function (x) { return x.i === i; }) && !ps.some(function (x) { return x.i === i; })) m[i] *= 0.88;   // 행사 끝나면 잠깐 주춤
+    });
+    return (this.cache[key] = m);
+  };
+  // 이번 주 본사 미션(매주). 지표와 목표
+  var MISSIONS = {
+    fan: { text: '단골 손님 실망 2번 이하', stat: 'fanMiss', le: 2 },
+    found: { text: '장부 틀린 품목 3개 이상 찾기', stat: 'found', ge: 3 },
+    aisle: { text: '통로에 상자 쌓인 날 3일 이하', stat: 'aisleDays', le: 3 },
+    promoSO: { text: '행사 상품 결품 120번 이하', stat: 'promoSO', le: 120 },
+    so: { text: '결품률 20% 아래로', stat: 'so', le: 0.20, pct: true },
+    waste: { text: '폐기 11만 원 이하', stat: 'waste', le: 110000, won: true },
+    lost: { text: '그냥 나간 손님 600명 이하', stat: 'lost', le: 600 }
+  };
+  WP.mission = function (wk) {
+    var fixed = ['fan', 'found', 'aisle', 'promoSO'];
+    var key = wk < 4 ? fixed[wk] : rng(this.seed + ':mission:' + wk).pick(['so', 'waste', 'lost', 'fan', 'promoSO']);
+    var m = MISSIONS[key];
+    return { key: key, text: m.text, stat: m.stat, le: m.le, ge: m.ge, pct: m.pct, won: m.won };
+  };
+  WP.missionValue = function (s, wk, upTo) {
+    var m = this.mission(wk), v = 0, att = 0, so = 0;
+    var end = Math.min(wk * 7 + 6, s.stats.length - 1); if (upTo != null) end = Math.min(end, upTo);
+    for (var d = wk * 7; d <= end; d++) {
+      var st = s.stats[d]; if (!st) continue;
+      if (m.stat === 'so') { att += st.attempts; so += st.stockouts; }
+      else if (m.stat === 'aisleDays') v += st.aisleMax > 0 ? 1 : 0;
+      else v += st[m.stat] || 0;
+    }
+    if (m.stat === 'so') v = att ? so / att : 0;
+    var ok = m.ge != null ? v >= m.ge : v <= m.le;
+    return { v: v, ok: ok, m: m };
+  };
   WP.beginDay = function () {
-    var d = this.day;
-    var base = makeArrivals(this.seed, d, this.weather.actual[d], this.dow(d));
+    var self = this, d = this.day;
+    this.weather.ensure(d + 14);
+    var pm = this.promoDay(d), mods = this.mods(this.week(d));
+    var base = makeArrivals(this.seed, d, this.weather.actual[d], this.dow(d), this.area, pm.map(function (x) { return x * mods.traffic; }));
     this.arrivals.p = base.map(function (a) { return { t: a.t, want: a.want.slice(), look: a.look }; });
     this.arrivals.a = base.map(function (a) { return { t: a.t, want: a.want.slice(), look: a.look }; });
+    // 길 건너 행사 날: 그 칸 손님 일부가 길 건너로 감
+    var aip = this.aiPromo(d);
+    if (aip) {
+      var r = rng(this.seed + ':aipsplit:' + d);
+      this.arrivals.p = this.arrivals.p.filter(function (a) { return !(P[a.want[0]].category === aip && r() < 0.3); });
+    }
+    // 단골(요일·시간이 정해져 있음, 몇 분씩 흔들림)
+    var rf = rng(this.seed + ':fan:' + d), dow = this.dow(d);
+    if (!K.noFans) this.fans.forEach(function (f) {
+      var jit = (rf() - 0.5) * 40;
+      if (f.on && f.on.indexOf(dow) < 0) return;
+      self.arrivals[f.at].push({ t: f.h * 60 + jit, want: [f.i], look: 0, fan: f.id });
+    });
+    ['p', 'a'].forEach(function (k) { self.arrivals[k].sort(function (x, y) { return x.t - y.t; }); });
     this.t = C.OPEN; this.dayOver = false; this.locked = false; this.lastTrack = -1;
     // 날마다 난수를 새로 심음: 이어 하기로 불러와도 같은 판이 그대로 나옴
     this.me.r = rng(this.seed + ':store:p:' + d); this.ai.r = rng(this.seed + ':store:a:' + d);
@@ -1302,7 +1660,22 @@ var SD = (function () {
     this.me.stats[d] = this.me.stats[d] || this.me.newStats();
     this.ai.stats[d] = this.ai.stats[d] || this.ai.newStats();
     this.me.startDay(); this.ai.startDay();
+    this.dayNotes(d);
     this.record();
+  };
+  // 아침 알림: 주 시작(새 규칙·이번 주 행사·미션), 길 건너 행사
+  WP.dayNotes = function (d) {
+    var me = this.me, wk = this.week(d);
+    if (d % C.WEEK === 0) {
+      var m = this.mission(wk);
+      me.emit({ type: 'week', big: true, text: (wk + 1) + '주차 시작. 본사 미션: ' + m.text + '(장려금 ' + won(C.MISSION_BONUS) + '원).' });
+      if (wk === 2) me.emit({ type: 'week', big: true, text: '3주차부터 창고가 넘치면 통로에 상자가 쌓여요. 날씨 영향도 조금 커져요.' });
+      if (wk === 3) me.emit({ type: 'week', big: true, text: '4주차부터 길 건너 가게도 가끔 행사를 해요. 같은 칸 손님 일부가 그리로 가요.' });
+      var ps = this.promosOf(wk);
+      if (ps.length) me.emit({ type: 'promo', text: '이번 주 본사 행사: ' + ps.map(function (x) { return P[x.i].name + ' ' + x.type; }).join(', ') + '.' });
+    }
+    var aip = this.aiPromo(d);
+    if (aip) me.emit({ type: 'aipromo', big: true, text: '길 건너 가게가 오늘 ' + CATS[CAT_IDX[aip]].name + ' 행사를 해요. 그 칸 손님 일부가 그리로 가요.' });
   };
   WP.record = function () {
     var self = this;
@@ -1310,6 +1683,7 @@ var SD = (function () {
       s.track.push({ day: self.day, t: self.t, inv: P.map(function (p, i) { var v = s.inv[i]; return [v.ledger, s.shelfAlive(i), v.shelf.length + v.back.length]; }) });
     });
   };
+  WP.closeT = function () { return Math.max(this.me.closeT(), this.ai.closeT()); };
   WP.tick = function (dt) {
     if (this.dayOver || this.over) return;
     var t0 = this.t;
@@ -1318,30 +1692,48 @@ var SD = (function () {
     this.me.tick(this.t - t0); this.ai.tick(this.t - t0);
     var slot = Math.floor((this.t - C.OPEN) / 30);
     if (slot !== this.lastTrack) { this.lastTrack = slot; this.record(); }
-    if (this.t >= C.CLOSE) {
+    var done = this.t >= C.CLOSE || (this.t >= this.closeT() + 1 && !this.me.customers.length && !this.ai.customers.length);
+    if (done) {
       this.me.endDay(); this.ai.endDay();
       this.dayOver = true;
-      if (this.day >= C.DAYS - 1) this.over = true;
+      if (this.weekEnd()) this.endWeek();
     }
+  };
+  // 주 끝: 본사 미션 평가(장려금), AI는 주간 보상을 바로 고름
+  WP.endWeek = function () {
+    var self = this, wk = this.week();
+    if (this.missionLog[wk]) return;
+    var log = {};
+    [['p', this.me], ['a', this.ai]].forEach(function (pr) {
+      var r = self.missionValue(pr[1], wk);
+      log[pr[0]] = { v: r.v, ok: r.ok };
+      if (r.ok) pr[1].st().bonus = (pr[1].st().bonus || 0) + C.MISSION_BONUS;
+    });
+    log.text = this.mission(wk).text;
+    this.missionLog[wk] = log;
+    var opt = this.ai.rewardOptions(wk);
+    if (opt.length) this.ai.takeReward(opt[0]);
   };
   WP.nextDay = function () {
     if (!this.dayOver || this.over) return;
     this.day++;
     this.beginDay();
   };
-  WP.weekEnd = function () { return (this.day + 1) % C.WEEK === 0 || this.day >= C.DAYS - 1; };
+  WP.weekEnd = function () { return (this.day + 1) % C.WEEK === 0; };
   WP.week = function (d) { return Math.floor((d == null ? this.day : d) / C.WEEK); };
   // 이어 하기: 하루가 끝난 뒤(dayOver)의 상태만 저장. 다음 날은 저장된 상태에서 다시 시작
   var SKIP = { w: 1, r: 1, customers: 1, queue: 1, cashier: 1, events: 1, track: 1, shrinkPlan: 1 };
   function pack(st) { var o = {}; for (var k in st) if (st.hasOwnProperty(k) && !SKIP[k]) o[k] = st[k]; return o; }
   WP.save = function () {
-    return JSON.stringify({ v: 2, seed: this.seed, startDow: this.startDow, day: this.day, me: pack(this.me), ai: pack(this.ai) });
+    return JSON.stringify({ v: 3, seed: this.seed, startDow: this.startDow, area: this.area, aiLevel: this.aiLevel, day: this.day,
+      fans: this.fans, missionLog: this.missionLog, rewardTaken: this.rewardTaken || {}, me: pack(this.me), ai: pack(this.ai) });
   };
   World.load = function (str) {
     var o = typeof str === 'string' ? JSON.parse(str) : str;
-    if (!o || o.v !== 2) return null;
-    var w = new World(o.seed, { startDow: o.startDow });
-    w.day = o.day; w.t = C.CLOSE; w.dayOver = true; w.locked = true; w.over = o.day >= C.DAYS - 1;
+    if (!o || o.v !== 3) return null;
+    var w = new World(o.seed, { startDow: o.startDow, area: o.area, aiLevel: o.aiLevel });
+    w.day = o.day; w.t = C.CLOSE; w.dayOver = true; w.locked = true; w.over = false;
+    w.fans = o.fans; w.missionLog = o.missionLog || {}; w.rewardTaken = o.rewardTaken || {};
     [['me', w.me], ['ai', w.ai]].forEach(function (pr) {
       var src = o[pr[0]], st = pr[1];
       for (var k in src) st[k] = src[k];
@@ -1350,16 +1742,32 @@ var SD = (function () {
     return w;
   };
 
+  var INV_DONE = {
+    kiosk: '키오스크 설치가 끝났어요. 계산대가 한 자리 늘었어요.',
+    cctv: 'CCTV 설치가 끝났어요. 분실이 줄어요.',
+    rack: '창고 선반을 달았어요. 상자 자리가 늘었어요.',
+    night: '심야 영업 준비가 끝났어요. 오늘부터 자정까지 열어요.'
+  };
+  var REWARDS = {
+    counter: { name: '계산 손이 빨라져요', desc: '계산 시간이 15% 줄어요.' },
+    shelve: { name: '진열 손이 빨라져요', desc: '진열이 20% 빨라져요.' },
+    room: { name: '창고 정리', desc: '상온 창고에 상자 3개 자리가 더 생겨요.' },
+    rest: { name: '휴게 공간 손보기', desc: '쉴 때 기력이 1.5배로 차고, 밤새 더 회복해요.' },
+    forecast: { name: '본사 예보 연동', desc: '추천 발주가 그날 날씨 예보를 반영해요.' },
+    fan: { name: '단골 되찾기', desc: '길 건너로 간 우리 단골 한 명이 돌아와요.' },
+    grant: { name: '본사 지원금', desc: '10만 원을 받아요.' }
+  };
   var CROWD = { more: '손님이 우리보다 많아 보여요', same: '손님은 우리와 비슷해 보여요', less: '손님이 우리보다 적어 보여요' };
   function lookText(r) {
     var band = r.band < 1 ? '매출은 아직 10만 원이 안 돼 보여요' : '매출은 대략 ' + r.band * 10 + '만 원대예요';
     var emp = r.empty ? CATS[CAT_IDX[r.empty]].name + ' 칸이 비어 보여요' : '매대는 꽉 차 보여요';
     return CROWD[r.crowd] + '. ' + band + '. ' + emp + '.';
   }
+  function SD_fmt(t) { return fmtTime(t); }
   function fmtTime(t) { var h = Math.floor(t / 60), m = Math.floor(t % 60); return (h < 10 ? '0' : '') + h + ':' + (m < 10 ? '0' : '') + m; }
   function won(n) { n = Math.round(n); return (n < 0 ? '-' : '') + Math.abs(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
 
-  return { C: C, P: P, CATS: CATS, BY_CAT: BY_CAT, CAT_IDX: CAT_IDX, L: L, WEATHER: WEATHER, World: World, Store: Store,
+  return { AREAS: AREAS, REWARDS: REWARDS, MISSIONS: MISSIONS, C: C, P: P, CATS: CATS, BY_CAT: BY_CAT, CAT_IDX: CAT_IDX, L: L, WEATHER: WEATHER, World: World, Store: Store,
     rng: rng, hash: hash, josa: josa, route: route, WHY_TEXT: WHY_TEXT, causeOf: causeOf, wMult: wMult, fmtTime: fmtTime, won: won, shortName: shortName };
 })();
 if (typeof module !== 'undefined') module.exports = SD;
