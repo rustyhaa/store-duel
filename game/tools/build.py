@@ -64,7 +64,7 @@ def main():
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<title>STORE DUEL · 편의점 점장 5일</title>
+<title>STORE DUEL · 편의점 점장</title>
 <style>
 /* Pretendard (SIL Open Font License 1.1) — 게임에 쓰는 글자만 남긴 판 */
 @font-face {{ font-family: 'Pretendard'; font-weight: 400; src: url(data:font/woff2;base64,{reg}) format('woff2'); }}
