@@ -37,7 +37,7 @@ function makePolicy(name, o) {
       if (o.disc && a && a.type === 'expire' && w.t >= 19 * 60) {
         const share = (S.closeT() - w.t) / C.DAY_MIN * 1.1;
         let expect = 0; a.items.forEach(it => { expect += Math.min(it.n, S.forecast(it.i) * share); });
-        S.decideDiscount(a.n > expect * 1.4);
+        S.decideDiscount(a.n > expect * (+process.env.DTH || 1.4));
       }
       if (o.count && w.rule('ledger')) {
         S._seen = S._seen || {}; S._counts = S._counts || {};
@@ -60,6 +60,8 @@ function makePolicy(name, o) {
       if (o.weather || o.promo) orderFix(S, w, o);
       if (o.rack && w.rule('storage') && !S.rack && !S.build && S.aisle() > 0) S.startBuild('rack');
       if (o.night && w.day === 7 && !S.night && !S.build) S.startBuild('night');
+      if (o.kiosk && w.day === 7 && !S.kiosk && !S.build) S.startBuild('kiosk');
+      if (o.cctv && w.day === 7 && !S.cctv && !S.build) S.startBuild('cctv');
       if (o.look && w.t >= 15 * 60 && S._look !== w.day && S.queue.length <= 1) { S._look = w.day; S.sendLook(); }
       if (o.spy && w.t >= 20 * 60 && S._spy !== w.day && w.weekEnd()) { S._spy = w.day; S.hireResearch(); }
     }
@@ -79,6 +81,8 @@ const POL = {
   noStaff: makePolicy('운영에서 직원 배치(계산 돕기·휴식)만 뺌', Object.assign({}, ALL, { staff: 0, rest: 0 })),
   noRack: makePolicy('운영에서 선반 투자만 뺌', Object.assign({}, ALL, { rack: 0 })),
   night: makePolicy('운영 + 2주차에 심야 영업', Object.assign({}, ALL, { night: 1 })),
+  kiosk: makePolicy('운영 + 2주차에 키오스크', Object.assign({}, ALL, { kiosk: 1 })),
+  cctv: makePolicy('운영 + 2주차에 CCTV', Object.assign({}, ALL, { cctv: 1 })),
   look: makePolicy('운영 + 매일 길 건너 둘러보기(직원 30분)', Object.assign({}, ALL, { look: 1 })),
   spy: makePolicy('운영 + 주말마다 시장조사원(3만 원)', Object.assign({}, ALL, { spy: 1 }))
 };
@@ -147,7 +151,7 @@ const S = seeds(N), won = SD.won, pct = x => (x * 100).toFixed(1) + '%';
 const out = {};
 if (which.includes('policy')) {
   out.policy = {};
-  for (const k of ['passive', 'basic', 'operator', 'noPromo', 'noWeather', 'noCount', 'noCheck', 'noDisc', 'noStaff', 'noRack', 'night', 'look', 'spy']) {
+  for (const k of ['passive', 'basic', 'operator', 'noPromo', 'noWeather', 'noCount', 'noCheck', 'noDisc', 'noStaff', 'noRack', 'night', 'kiosk', 'cctv', 'look', 'spy']) {
     setKnob(); const r = summary(S.map(s => play(s, POL[k])));
     out.policy[k] = r;
     console.log(`[${POL[k].name}] 내 ${won(r.me)} / AI ${won(r.ai)} 앞선 판 ${pct(r.ahead)} 결품 ${pct(r.so)}/${pct(r.aiSO)} 폐기 ${won(r.waste)} 떠난 ${r.lost.toFixed(0)}(줄 ${r.lostQ.toFixed(0)}·통로 ${r.lostAisle.toFixed(0)}) 행사결품 ${r.promoSO.toFixed(0)} 미션 ${r.missions.toFixed(1)}/4(AI ${r.aiMissions.toFixed(1)}) 단골떠남 ${r.fansLeft.toFixed(1)} 데려옴 ${r.fansWon.toFixed(1)}`);

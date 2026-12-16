@@ -26,7 +26,7 @@ var SD = (function () {
     START_CASH: 3000000,
     SHRINK_P: { '낮음': 0.03, '중간': 0.08, '높음': 0.18 },
     MISS_P: 0.02,                 // 입고 오류: 드물게 한 줄이 덜 옴(검수 안 하면 실사 전까지 장부에 그대로)
-    ROOM: 14, RACK_ADD: 5, RACK_FEE: 8000, BOX: 12,   // 상온 창고 상자 자리, 선반 한 단 투자
+    ROOM: 14, RACK_ADD: 5, RACK_FEE: 5000, BOX: 12,   // 상온 창고 상자 자리, 선반 한 단 투자
     AISLE_P: 0.015, AISLE_MAX: 0.12,         // 통로 상자 하나당 손님이 돌아갈 확률
     AMB_DAYS: 1.5,                // 상온 추천 발주 = 예상 판매 × 이 값(매대는 꽉 채움)
     CROSS_P: 0.5,
@@ -43,6 +43,7 @@ var SD = (function () {
     DISC_T: 19 * 60,              // AI가 마감 할인을 정하는 시각(플레이어는 언제든)
     DISC: 0.3,                    // 마감 할인율
     DEAL_PULL: 1.0,              // 할인 상품 1개당 할인 보고 오는 손님 기대 수
+    DEAL_BASKET: 0.5,            // 할인 보러 온 손님이 다른 상품 하나를 같이 살 확률
     LOOK_MIN: 30,                // 길 건너 둘러보기: 직원 한 명이 30분 자리를 비움(대략만 보임)
     SPY_FEE: 30000,              // 시장조사원: 현금을 내면 AI 가게 숫자를 정확히 알려 줌(하루 한 번)
     BUILD: { kiosk: 300, cctv: 180, rack: 120, night: 600 },   // 투자 공사·준비 시간(게임 분, 문 연 시간에만 흐름)
@@ -651,7 +652,12 @@ var SD = (function () {
     ex.items.forEach(function (it) {
       self.disc[it.i] = true;
       var k = r.poisson(it.n * C.DEAL_PULL);
-      for (var q = 0; q < k; q++) list.push({ t: t0 + r() * span, want: [it.i], look: 0, deal: true });
+      // 할인 보러 온 손님도 절반쯤은 다른 것 하나를 정가로 같이 삼(마감 할인이 손님을 끄는 까닭)
+      for (var q = 0; q < k; q++) {
+        var want = [it.i];
+        if (r() < C.DEAL_BASKET) { var o = Math.floor(r() * P.length); if (o !== it.i) want.push(o); }
+        list.push({ t: t0 + r() * span, want: want, look: 0, deal: true });
+      }
     });
     list.sort(function (a, b) { return a.t - b.t; });
     this.emit({ type: 'disc', text: '마감 할인 시작. 오늘 밤 끝나는 ' + ex.n + '개를 30% 싸게 팔아요.' });
@@ -908,6 +914,8 @@ var SD = (function () {
   };
   // ---------- 주간 결산 보상 ----------
   SP.rewardOptions = function (wk) {
+    this.ropt = this.ropt || {};
+    if (this.ropt[wk]) return this.ropt[wk].slice();   // 고른 뒤에도 같은 세 장을 보여 줌
     var self = this, w = this.w, r = rng(w.seed + ':reward:' + wk + ':' + (this.isPlayer ? 'p' : 'a'));
     var pool = Object.keys(REWARDS).filter(function (k) {
       if (k === 'grant') return true;
@@ -916,6 +924,7 @@ var SD = (function () {
     });
     var out = [];
     while (out.length < 3 && pool.length) out.push(pool.splice(Math.floor(r() * pool.length), 1)[0]);
+    this.ropt[wk] = out.slice();
     return out;
   };
   SP.takeReward = function (key) {
@@ -1079,10 +1088,14 @@ var SD = (function () {
   };
   SP.pick = function (c) {
     var i = c.want.shift(), p = P[i], v = this.inv[i], st = this.st();
-    if (c.deal) {   // 할인 보고 온 손님: 있으면 사고, 없으면 조용히 감
-      var de = this.takeAlive(v.shelf);
-      if (de != null) { c.got.push({ i: i, e: de, disc: !!this.disc[i] && de <= this.w.day }); c.path = route(c, { x: L.queue.x + Math.min(this.queue.length, C.QUEUE_MAX - 1) * L.queue.dx, y: L.queue.y }); c.state = 'toQueue'; }
-      else { c.state = 'exit'; c.path = exitPath(c); }
+    if (c.deal && !c.dealt) {   // 할인 보고 온 손님: 할인 스티커 붙은 것(오늘 밤 끝나는 것)만 사고, 없으면 조용히 감
+      c.dealt = true;
+      var lots = v.shelf, de = null, dd = this.w.day;
+      for (var li = lots.length - 1; li >= 0; li--) if (lots[li] === dd) { de = lots.splice(li, 1)[0]; break; }
+      if (de == null || !this.disc[i]) { if (de != null) lots.push(de); c.want = []; c.state = 'exit'; c.path = exitPath(c); return; }
+      c.got.push({ i: i, e: de, disc: true });
+      if (c.want.length) { c.path = route(c, P[c.want[0]].stand); c.state = 'toShelf'; return; }
+      c.path = route(c, { x: L.queue.x + Math.min(this.queue.length, C.QUEUE_MAX - 1) * L.queue.dx, y: L.queue.y }); c.state = 'toQueue';
       return;
     }
     var promo = this.w.promoType(i), alive0 = this.shelfAlive(i);
@@ -1100,7 +1113,9 @@ var SD = (function () {
     if (e == null) {
       st.catSO = st.catSO || {}; st.catSO[p.category] = (st.catSO[p.category] || 0) + 1;
       // 결품 원인: 창고(검수대)엔 있는데 안 채움 / 장부엔 있는데 실물 없음 / 아예 모자람
-      var why = this.alive(v.back) > 0 ? 'shelve' : v.ledger > 0 ? 'ledger' : 'order';
+      // 장부 탓은 '장부 > 실제로 있는 것(매대·창고·손님 바구니, 기한 지난 것 포함)'일 때만. 1주차엔 장부가 안 틀림
+      var held = 0; for (var hc = 0; hc < this.customers.length; hc++) { var cg = this.customers[hc].got; if (cg) for (var hg = 0; hg < cg.length; hg++) if (cg[hg].i === i) held++; }
+      var why = this.alive(v.back) > 0 ? 'shelve' : (this.w.rule('ledger') && v.ledger > v.shelf.length + v.back.length + held) ? 'ledger' : 'order';
       st.soWhy[why]++;
       st.soSku = st.soSku || {}; st.soSku[i] = (st.soSku[i] || 0) + 1;
     }
@@ -1147,7 +1162,11 @@ var SD = (function () {
   SP.say = function (c, text, key, bad) {
     if (!this.isPlayer) return;
     var w = this.w;
-    if (this.talkCd[key] > w.t - 90) { if (c && !c.bubble) c.bubble = { text: text, until: w.t + 22, bad: bad }; return; }
+    if (this.talkCd[key] > w.t - 90) {   // 같은 말은 매장에 한 명만(말풍선이 겹쳐 쌓이지 않게)
+      var dup = this.customers.some(function (x) { return x.bubble && x.bubble.until > w.t && x.bubble.text === text; });
+      if (c && !c.bubble && !dup) c.bubble = { text: text, until: w.t + 22, bad: bad };
+      return;
+    }
     this.talkCd[key] = w.t;
     if (c) c.bubble = { text: text, until: w.t + 25, bad: bad };
     if (!(this.lastTalk > w.t - 40)) { this.lastTalk = w.t; this.emit({ type: 'talk', bad: !!bad, text: '손님: “' + text + '”' }); }

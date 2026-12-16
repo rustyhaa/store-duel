@@ -26,14 +26,16 @@ var GAME = (function () {
     heat: '폭염이에요. 음료·아이스크림이 평소보다 많이 나가요.',
     cold: '한파예요. 컵라면이 잘 나가고 아이스크림·음료는 덜 나가요.'
   };
-  var HINTS = [   // 첫날만 나오는 안내(문자중계 위 줄)
-    { t: 420, text: '아침엔 어제 들어온 물건이 없어요. 알바는 진열 중. 매대가 빈 칸을 찾아보세요.' },
-    { t: 470, text: '빈 칸 위 빨간 "장부 N"은 시스템이 아직 있다고 믿는 수량이에요. 빈 매대를 누르면 직원이 가서 세요.' },
-    { t: 530, text: '직원 머리 위 막대는 기력이에요. 일하면 줄고, 휴식 칸에 놓으면 다시 차요. 지치면 실수가 나요.' },
-    { t: 570, text: '오전 10시에 발주가 마감돼요. 추천은 날씨를 몰라요. 발주서 위 줄엔 창고·냉장 자리가 나와요.' },
-    { t: 660, text: '점심 피크가 와요. 줄이 6명이 되면 손님이 그냥 나가요. 계산대는 두 자리예요.' },
-    { t: 840, text: '실사로 고친 장부는 다음 발주부터 반영돼요. 내일은 10시 발주 마감 전에 세 보세요. 모레가 아니라 내일 아침에 채워져요.' },
-    { t: 960, text: '냉장·냉동은 창고가 없어 매대가 끝이에요. 상온은 창고가 차면 통로에 상자가 쌓여요.' }
+  var HINTS = [   // 첫날만 나오는 안내(안내 줄). 1주차 규칙만 이야기함
+    { t: 420, text: '아침엔 알바가 진열 중이에요. 직원을 끌어다 계산·진열·휴식 칸에 놓을 수 있어요.' },
+    { t: 480, text: '직원 머리 위 막대는 기력이에요. 일하면 줄고, 휴식 칸에 놓으면 다시 차요. 지치면 실수가 나요.' },
+    { t: 540, text: '오전 10시에 발주가 마감돼요. 추천은 최근 판매만 봐요. 날씨는 위 줄 "내일" 예보를 보고 고쳐요.' },
+    { t: 610, text: '발주는 품목마다 주기가 달라요. 도시락·김밥·유제품·빵은 매일, 음료·라면·과자는 이틀마다, 생활용품은 사흘마다.' },
+    { t: 690, text: '점심 피크예요. 줄이 6명이 되면 손님이 그냥 나가요. 계산대는 두 자리예요.' },
+    { t: 800, text: '손님 혼잣말에 힌트가 있어요. 찾는 게 없으면 투덜대고, 단골은 같은 걸 자주 찾아요.' },
+    { t: 960, text: '냉장·냉동은 창고가 없어 매대가 끝이에요. 매대보다 많이 시키면 넘친 만큼 버려요.' },
+    { t: 1080, text: '마감 할인은 남을 게 많을 때 이득이에요. 다 팔릴 걸 깎으면 그만큼 덜 벌어요. 알림의 "남을 듯"을 보세요.' },
+    { t: 1140, text: '밤 10시에 문을 닫고 밤은 건너뛰어요. 자정까지 열려면 투자에서 "심야 영업"을 지어요.' }
   ];
 
   var cv, ctx, dpr = 1, scale = 1, offX = 0, offY = 0, CW = 0, CH = 0;
@@ -44,7 +46,8 @@ var GAME = (function () {
     scene: 'start', speed: 1, world: null, seed: null, sel: null, drag: null, mouse: { x: -1, y: -1 },
     hits: [], popups: [], ticker: [], tick: null, evIdx: 0, realT: 0, banner: null, hint: null,
     orderArr: null, flash: null, copied: 0, records: {}, resultCache: null, lastPrio: null,
-    tab: 'staff', ocat: 0, resTab: 'review', touchAt: -9, lastTap: null
+    tab: 'staff', ocat: 0, resTab: 'review', touchAt: -9, lastTap: null,
+    area: 'home', aiLevel: 2, intel: null, promoOnly: false
   };
 
   // ---------- 그리기 도구 ----------
@@ -79,7 +82,7 @@ var GAME = (function () {
     if (!style.flat && !style.disabled) { ctx.fillStyle = 'rgba(0,0,0,0.12)'; ctx.fillRect(x + 6, y + h - 4, w - 12, 2); }
     if (hov) rr(x, y, w, h, 10, 'rgba(255,255,255,0.18)');
     txt(label, x + w / 2, y + h / 2 + 1, style.size || 18, true, fg, 'center', 'middle');
-    if (!style.disabled) hit(x, y, w, h, fn, { cursor: true });
+    if (!style.disabled) hit(x, y, w, h, fn, { cursor: true, label: label });
   }
   function won(n) { return SD.won(n); }
   function man(n) {   // 만 원 단위 짧게
@@ -102,27 +105,47 @@ var GAME = (function () {
   }
 
   // ---------- 시작 ----------
+  var SAVE_KEY = 'storeduel.save.v3';
+  var AREA_KEYS = ['home', 'office', 'campus'];
+  var AI_NAMES = { 1: '신입 점장', 2: '경력 점장', 3: '본사 자동발주 AI' };
+  var AI_DESC = {
+    1: '추천 수량 그대로 시켜요. 실사는 일주일에 한 번.',
+    2: '요일·행사를 조금 보고 시켜요. 실사는 닷새에 한 번.',
+    3: '날씨·행사를 다 보고 시켜요. 이틀마다 실사, 자정까지 열어요.'
+  };
   function todaySeed() {
     var q = (typeof location !== 'undefined' && location.search || '').match(/seed=([\w-]+)/);
     if (q) return q[1];
     var d = new Date(), m = d.getMonth() + 1, dd = d.getDate();
     return d.getFullYear() + '-' + (m < 10 ? '0' : '') + m + '-' + (dd < 10 ? '0' : '') + dd;
   }
+  function recKey() { return S.seed + '|' + S.area + '|' + S.aiLevel; }
   function loadRecords() {
-    try { S.records = JSON.parse(localStorage.getItem('storeduel.records') || '{}'); } catch (e) { S.records = {}; }
+    try { S.records = JSON.parse(localStorage.getItem('storeduel.records.v3') || '{}'); } catch (e) { S.records = {}; }
+    try { S.saved = localStorage.getItem(SAVE_KEY); } catch (e) { S.saved = null; }
   }
   function saveRecord(r) {
-    var key = S.seed;
-    var old = S.records[key];
-    S.records[key] = { me: r.me, ai: r.ai, won: r.me > r.ai, best: old ? Math.max(old.best || old.me, r.me) : r.me, plays: (old ? old.plays || 1 : 0) + 1 };
-    try { localStorage.setItem('storeduel.records', JSON.stringify(S.records)); } catch (e) { }
+    var key = recKey(), old = S.records[key];
+    S.records[key] = { me: r.me, ai: r.ai, weeks: r.weeks, best: old ? Math.max(old.best, r.me) : r.me, plays: (old ? old.plays : 0) + 1 };
+    try { localStorage.setItem('storeduel.records.v3', JSON.stringify(S.records)); } catch (e) { }
+  }
+  function saveGame() {
+    try { S.saved = S.world.save(); localStorage.setItem(SAVE_KEY, S.saved); } catch (e) { }
+  }
+  function clearSave() { S.saved = null; try { localStorage.removeItem(SAVE_KEY); } catch (e) { } }
+  function savedInfo() {
+    if (!S.saved) return null;
+    try { var o = JSON.parse(S.saved); return o && o.v === 3 ? o : null; } catch (e) { return null; }
+  }
+  function resetUi() {
+    S.sel = null; S.drag = null; S.popups = []; S.ticker = []; S.tick = null; S.evIdx = 0; S.hint = null;
+    S.resultCache = null; S.speed = 1; S.lastPrio = null; S.intel = null; S.promoOnly = false; S.nightNote = false;
   }
   function newGame() {
     S.seed = S.seed || todaySeed();
     var dt = new Date(S.seed + 'T00:00:00');
-    S.world = new SD.World(S.seed, { startDow: isNaN(dt.getDay()) ? 1 : dt.getDay() });
-    S.sel = null; S.drag = null; S.popups = []; S.ticker = []; S.tick = null; S.evIdx = 0; S.hint = null;
-    S.resultCache = null; S.speed = 1; S.lastPrio = null;
+    S.world = new SD.World(S.seed, { startDow: isNaN(dt.getDay()) ? 1 : dt.getDay(), area: S.area, aiLevel: S.aiLevel });
+    resetUi();
   }
   function startPlay() {
     newGame();
@@ -130,10 +153,20 @@ var GAME = (function () {
     dayBanner();
     say('1일째 문을 열었어요. 점장은 계산대, 알바는 진열 중이에요.', 'info');
   }
+  // 이어 하기: 저장은 하루가 끝난 뒤의 상태. 주 끝이면 결산부터
+  function continueGame() {
+    var w = SD.World.load(S.saved);
+    if (!w) { clearSave(); return; }
+    S.world = w; S.seed = w.seed; S.area = w.area; S.aiLevel = w.aiLevel;
+    resetUi();
+    if (w.weekEnd() && !(w.rewardTaken || {})[w.week()]) S.scene = 'week';
+    else nextDay();
+  }
   function dayBanner() {
     var w = S.world, d = w.day;
-    S.banner = { text: (d + 1) + '일째 · ' + wday(d) + '요일', sub: WNAME[w.weather.actual[d]], kind: w.weather.actual[d], until: S.realT + 2.2 };
+    S.banner = { text: (w.week(d) + 1) + '주차 · ' + (d + 1) + '일째', sub: wday(d) + '요일 · ' + WNAME[w.weather.actual[d]], kind: w.weather.actual[d], until: S.realT + 2.2 };
   }
+  function dayLabel(d) { return (S.world.week(d) + 1) + '주 ' + (d % 7 + 1) + '일 · ' + wday(d); }
 
   // ---------- 문자중계 ----------
   function say(text, type, big) {
@@ -147,14 +180,18 @@ var GAME = (function () {
     while (S.evIdx < me.events.length) {
       var e = me.events[S.evIdx++];
       var big = !!e.big;
-      var item = { text: e.text, type: e.type, big: big, t: e.t, day: e.day, at: S.realT, ev: e };
+      var item = { text: e.text, type: e.type, big: big, t: e.t, day: e.day, at: S.realT, ev: e, bad: e.bad };
       S.ticker.push(item);
       if (!S.tick || big || !S.tick.big || S.realT - S.tick.at > 3.5) S.tick = item;
+      if (e.type === 'look' || e.type === 'spy') S.intel = { type: e.type, text: e.text.replace(/^[^:]*: /, ''), day: e.day, t: e.t };
       if (e.type === 'found') popupAtSku(e.sku, '장부 ' + e.before + ' · 실제 ' + e.real, (SD.WHY_TEXT[e.why] || '실사로 장부를 고쳤어요.') + (e.add > 0 ? ' 발주 +' + e.add + '개' : ''), 'red');
       if (e.type === 'foundPlus') popupAtSku(e.sku, '장부보다 ' + (e.real - e.before) + '개 더 있어요', '실사로 장부를 맞췄어요. 덜 시켜도 돼요', 'green');
       if (e.type === 'caught') popupAt(OX + L.dock.x * T + 90, OY + L.dock.y * T - 70, P[e.sku].name + ' ' + e.ordered + '개 중 ' + e.got + '개', '검수로 잡았어요. 그만큼 돈을 안 내요', 'red');
       if (e.type === 'over') popupAtSku(e.sku, '자리가 없어 ' + e.n + '개 버림', '냉장·냉동은 창고가 없어요. 매대 자리만큼만 시켜요', 'red');
       if (e.type === 'aisle') popupAt(tx(L.aisleBox.x), ty(L.aisleBox.y) - 20, '통로에 상자가 쌓였어요', '창고가 꽉 찼어요. 손님이 길이 막혀 돌아가요', 'red');
+      if (e.type === 'fanLost') popupAtSku(e.sku, '단골이 길 건너로 갔어요', '세 번 연속 찾던 게 없었어요', 'red');
+      if (e.type === 'fanWon') popupAtSku(e.sku, '길 건너 단골이 왔어요', '거기서 세 번 허탕 쳤대요', 'green');
+      if (e.type === 'built') popupAt(OX + SW / 2, OY + 120, '공사 끝', e.text, 'green');
     }
   }
   function popupAtSku(i, text, sub, kind) {
@@ -167,26 +204,38 @@ var GAME = (function () {
   }
 
   // ---------- 시간 ----------
+  // 문 연 15시간(07~22시) = 실제 60초. 내 가게가 문을 닫으면 밤은 빨리 감음
+  var WEEK_HINT = {
+    1: '2주차부터 장부가 가끔 틀려요. 장부엔 있는데 빈 매대를 누르면 직원이 가서 세요. 본사 행사도 시작이에요.',
+    2: '3주차부터 상온 창고가 넘치면 통로에 상자가 쌓여 손님이 돌아가요. 위 줄 "창고 여유"를 보세요.',
+    3: '4주차부터 길 건너도 행사를 해요. 그날 그 칸 손님 일부가 그리로 가요.'
+  };
   function advance(sec) {
     S.realT += sec;
     if (S.scene !== 'play' || !S.speed || (MOB && PORTRAIT)) return;
-    var w = S.world;
-    var gm = sec * C.DAY_MIN / C.REAL_SEC_PER_DAY * S.speed;
+    var w = S.world, me = w.me;
+    var night = w.t >= me.closeT();
+    if (night && !S.nightNote) { S.nightNote = true; say('문을 닫았어요. 밤은 건너뛰어요.', 'info'); }
+    var gm = sec * (C.SHUT - C.OPEN) / C.REAL_SEC_PER_DAY * (night ? 12 : S.speed);
     while (gm > 0 && !w.dayOver) { var st = Math.min(0.5, gm); w.tick(st); gm -= st; }
     pullEvents();
+    S.hint = null;
     if (w.day === 0) {
       for (var k = HINTS.length - 1; k >= 0; k--) if (w.t >= HINTS[k].t) { S.hint = HINTS[k].text; break; }
-    }
-    if (w.dayOver) {
-      S.scene = w.over ? 'result' : 'dayEnd';
-      if (w.over) finishGame();
-    }
+    } else if (w.day % 7 === 0 && WEEK_HINT[w.week()] && w.t < 12 * 60) S.hint = WEEK_HINT[w.week()];
+    if (w.dayOver) { S.scene = 'dayEnd'; S.nightNote = false; saveGame(); }
   }
   function nextDay() {
-    S.world.nextDay(); S.scene = 'play'; S.hint = null; S.popups = [];
+    S.world.nextDay(); S.scene = 'play'; S.hint = null; S.popups = []; S.nightNote = false;
     dayBanner();
     var w = S.world, n = w.me.deliv.length;
     say((w.day + 1) + '일째. 아침에 ' + n + '줄이 들어왔어요.', 'info');
+  }
+  // 하루 끝 다음: 주 끝이면 주간 결산, 아니면 다음 날
+  function afterDay() {
+    var w = S.world;
+    if (w.weekEnd()) { S.scene = 'week'; return; }
+    nextDay();
   }
 
   // ---------- 점수 ----------
@@ -207,10 +256,11 @@ var GAME = (function () {
     if (MOB) { renderMob(); return; }
     ctx.fillStyle = COL.bg; ctx.fillRect(0, 0, W, H);
     if (S.scene === 'start') { drawStart(); return; }
-    drawTop(); drawHint(); drawStore(); drawStaffPanel(); drawScore(); drawOrderCard(); drawInvest(); drawTicker();
+    drawTop(); drawHint(); drawStore(); drawStaffPanel(); drawWeekCard(); drawOrderCard(); drawInvest(); drawTicker();
     if (S.drag && S.drag.moved) drawDragGhost();
     if (S.scene === 'order') { S.hits = []; dim(); drawOrderSheet(); }
     else if (S.scene === 'dayEnd') { S.hits = []; dim(); drawDayEnd(); }
+    else if (S.scene === 'week') { S.hits = []; dim(); drawWeek(); }
     else if (S.scene === 'result') { S.hits = []; dim(); drawResult(); }
     else if (S.speed === 0) drawPaused();
   }
@@ -219,35 +269,68 @@ var GAME = (function () {
     if (MOB) ctx.fillRect(-offX / scale - 2, -offY / scale - 2, CW / scale + 4, CH / scale + 4); else ctx.fillRect(0, 0, W, H);
   }
 
+  // ---------- 늘 떠 있는 상태 줄: 날짜·날씨·이번 주 행사·본사 미션·창고 여유 ----------
+  function missionShort(r) {
+    var m = r.m, v = r.v;
+    var goal = m.ge != null ? m.ge : m.le;
+    var vs = m.pct ? pct(v) + ' / ' + pct(goal) : m.won ? man(v).slice(1) + ' / ' + man(goal).slice(1) : v + ' / ' + goal;
+    var name = { fanMiss: '단골 실망', found: '장부 찾기', aisleDays: '통로 상자 날', promoSO: '행사 결품', so: '결품률', waste: '폐기', lost: '나간 손님' }[m.stat];
+    return { name: name, vs: vs, color: m.ge != null ? (r.ok ? COL.green : COL.ink) : (r.ok ? COL.ink : COL.red), done: m.ge != null && r.ok, fail: m.le != null && !r.ok };
+  }
+  function statusParts() {
+    var w = S.world, me = w.me, d = w.day, wk = w.week();
+    var ps = w.promosOf(wk), ms = missionShort(w.missionValue(me, wk, d));
+    var free = me.room() - me.crates();
+    return {
+      weather: w.weather.actual[d], tomorrow: w.weather.forecast[d + 1],
+      promo: wk < 1 ? '다음 주부터' : ps.length + '개',
+      mission: ms,
+      storage: !w.rule('storage') ? '3주차부터' : free >= 0 ? free + '상자' : '통로 ' + (-free),
+      storageBad: w.rule('storage') && free < 0, storageLow: w.rule('storage') && free >= 0 && free <= 2
+    };
+  }
+  function tag(x, y, s, fill) {   // 작은 가격표 모양(행사 표시)
+    s = s || 1;
+    ctx.beginPath(); ctx.moveTo(x, y + 5 * s); ctx.lineTo(x + 5 * s, y); ctx.lineTo(x + 18 * s, y); ctx.lineTo(x + 18 * s, y + 14 * s); ctx.lineTo(x + 5 * s, y + 14 * s); ctx.closePath();
+    ctx.fillStyle = fill || COL.yellow; ctx.fill(); ctx.strokeStyle = COL.ink; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.fillStyle = COL.ink; ctx.beginPath(); ctx.arc(x + 6 * s, y + 7 * s, 1.6 * s, 0, Math.PI * 2); ctx.fill();
+  }
   function drawTop() {
-    var w = S.world, y = 16, h = 56;
-    rr(28, y, 236, h, 12, COL.ink);
-    txt('STORE DUEL', 146, y + 37, 26, true, '#FFFDF8', 'center');
+    var w = S.world, y = 16, h = 56, sp = statusParts();
+    rr(28, y, 120, h, 12, COL.ink);
+    txt('STORE', 88, y + 25, 17, true, '#FFFDF8', 'center');
+    txt('DUEL', 88, y + 45, 17, true, '#FFFDF8', 'center');
     // 날짜·시계
-    card(276, y, 230, h);
-    txt((w.day + 1) + '일째 · ' + wday(w.day), 294, y + 36, 19, true);
-    txt(SD.fmtTime(w.t), 490, y + 37, 26, true, COL.ink, 'right');
+    card(158, y, 190, h);
+    txt((w.week() + 1) + '주차 · ' + (w.day + 1) + '일째', 172, y + 23, 13, false, COL.sub);
+    txt(wday(w.day) + '요일', 172, y + 46, 18, true);
+    txt(SD.fmtTime(w.t), 334, y + 46, 24, true, w.t >= w.me.closeT() ? COL.sub : COL.ink, 'right');
     // 날씨
-    card(518, y, 132, h);
-    draw(SPR.weather(w.weather.actual[w.day], 2), 528, y + 12);
-    txt(WNAME[w.weather.actual[w.day]], 568, y + 35, 18, true);
+    card(358, y, 130, h);
+    draw(SPR.weather(sp.weather, 2), 366, y + 12);
+    txt(WNAME[sp.weather], 404, y + 30, 17, true);
+    fitTxt('내일 ' + WNAME[sp.tomorrow], 404, y + 48, 78, 12, false, COL.sub, 'left', 10);
+    // 이번 주 행사
+    card(498, y, 140, h);
+    tag(510, y + 12, 1.1);
+    txt('이번 주 행사', 536, y + 24, 12, false, COL.sub);
+    txt(sp.promo, 536, y + 46, 17, true);
+    hit(498, y, 140, h, function () { S.promoOnly = true; openOrder(); }, { cursor: true });
+    // 본사 미션
+    card(648, y, 230, h, sp.mission.done ? COL.greenSoft : COL.panel);
+    txt('본사 미션 · ' + sp.mission.name, 662, y + 24, 12, false, COL.sub);
+    txt(sp.mission.vs + (sp.mission.done ? ' 달성' : sp.mission.fail ? ' 넘음' : ''), 662, y + 46, 17, true, sp.mission.color);
+    // 창고 여유
+    card(888, y, 130, h, sp.storageBad ? COL.redSoft : COL.panel);
+    txt('창고 여유', 902, y + 24, 12, false, COL.sub);
+    txt(sp.storage, 902, y + 46, 17, true, sp.storageBad ? COL.red : sp.storageLow ? COL.ink : COL.ink);
     // 일시정지·배속
-    var bx = 662;
+    var bx = 1028;
     [['❚❚', 0], ['1x', 1], ['2x', 2]].forEach(function (b, k) {
       var on = S.speed === b[1];
-      button(b[0], bx + k * 64, y, 56, h, function () { setSpeed(b[1]); },
-        { fill: on ? COL.green : COL.panel, color: on ? '#FFFDF8' : COL.ink, size: b[1] === 0 ? 16 : 19 });
+      button(b[0], bx + k * 52, y, 48, h, function () { setSpeed(b[1]); },
+        { fill: on ? COL.green : COL.panel, color: on ? '#FFFDF8' : COL.ink, size: b[1] === 0 ? 15 : 18 });
     });
-    // 발주 마감
-    var ox = 862, ow = 318;
-    card(ox, y, ow, h);
-    var arr = w.me.orderDay();
-    var left = w.t < C.CUTOFF ? C.CUTOFF - w.t : null;
-    txt(arr == null ? '남은 발주 없음' : '다음 발주 마감 · ' + (left != null ? '오늘' : '내일') + ' 오전 10:00', ox + 16, y + 22, 13, false, COL.sub);
-    txt(left != null ? '마감까지 ' + fmtDur(left) : '오늘 발주는 마감됐어요', ox + 16, y + 44, 17, true, left != null && left < 60 ? COL.red : COL.ink);
-    var frac = left != null ? 1 - left / (C.CUTOFF - C.OPEN) : 1;
-    rr(ox + ow - 112, y + 34, 96, 10, 5, '#ECE7E0');
-    rr(ox + ow - 112, y + 34, Math.max(10, 96 * frac), 10, 5, left != null && left < 60 ? COL.red : COL.fixture);
     // 현금
     var cash = C.START_CASH + w.me.totalProfit();
     rr(RX, y, RW, h, 12, COL.yellowSoft, COL.ink, 2.5);
@@ -269,7 +352,11 @@ var GAME = (function () {
         say(s2 ? subj(s2) + ' 검수하러 갔어요.' : '보낼 사람이 없어요.', 'info');
       }, true]] };
     }
-    return { text: '오늘 밤 유통기한 끝 · ' + a.n + '개' + (MOB ? '' : ' (원가 ' + won(a.cost) + '원)'), btns: [
+    // 문 닫을 때까지 정가로 팔릴 만큼을 빼고 남을 듯한 수(판단 힌트). 많이 남을 때 할인이 이득, 다 팔릴 땐 정가가 이득
+    var share = Math.max(0, me.closeT() - S.world.t) / C.DAY_MIN * 1.1, sell = 0;
+    a.items.forEach(function (it) { sell += Math.min(it.n, me.forecast(it.i) * share); });
+    var left = Math.max(0, Math.round(a.n - sell));
+    return { text: '오늘 밤 유통기한 끝 ' + a.n + '개 · 정가로 두면 ' + (left ? '약 ' + left + '개 남을 듯' : '거의 다 팔릴 듯'), btns: [
       ['마감 할인 30%', function () { me.decideDiscount(true); }, true],
       ['남으면 폐기', function () { me.decideDiscount(false); }, false]] };
   }
@@ -284,22 +371,35 @@ var GAME = (function () {
     }
     fitTxt(al.text, x + 16, y + h / 2 + size * 0.36, bx - x - 24, size, true, COL.ink);
   }
+  // 안내 줄: 알림 > 처음 안내 > 방금 들린 손님 혼잣말 > 날씨 한 줄
+  function recentTalk() {
+    for (var k = S.ticker.length - 1; k >= 0 && k >= S.ticker.length - 8; k--) {
+      var it = S.ticker[k];
+      if (it.type === 'talk' && S.realT - it.at < 8) return it;
+    }
+    return null;
+  }
+  function hintLine() {
+    var w = S.world, today = w.weather.actual[w.day];
+    if (S.hint) return { text: S.hint, icon: today };
+    var tk = recentTalk();
+    if (tk) return { text: tk.text, talk: true, bad: tk.bad };
+    if (w.t >= w.me.closeT()) return { text: '문을 닫았어요. 밤은 건너뛰어요.', icon: today };
+    return { text: WTIP[today], icon: today };
+  }
   function drawHint() {
     var w = S.world, x = 28, y = 84, wd = SW, h = 46;
     var al = alertInfo();
     if (al) { drawAlert(al, x, y, wd, h, 17, 150, 34); return; }
+    var hl = hintLine();
     card(x, y, wd, h);
-    var today = w.weather.actual[w.day];
-    draw(SPR.weather(today, 2), x + 12, y + 7);
-    var line = S.hint || WTIP[today];
-    txt(line, x + 52, y + 29, 16, false, COL.ink);
-    var nd = w.day + 1;
-    if (nd < C.DAYS) {
-      var fw = w.weather.forecast[nd];
-      txt('내일 예보 ' + WNAME[fw], x + wd - 52, y + 29, 14, false, COL.sub, 'right');
-      draw(SPR.weather(fw, 2), x + wd - 44, y + 7);
-    }
+    if (hl.talk) {
+      rr(x + 12, y + 11, 30, 24, 8, COL.panel, hl.bad ? COL.red : COL.ink, 1.5);
+      txt('…', x + 27, y + 27, 15, true, hl.bad ? COL.red : COL.ink, 'center');
+    } else draw(SPR.weather(hl.icon, 2), x + 12, y + 7);
+    fitTxt(hl.text, x + 52, y + 29, wd - 70, 16, hl.talk, hl.talk && hl.bad ? COL.red : COL.ink);
   }
+
 
   // ---------- 매장(3/4 시점) ----------
   // 가구마다 바닥 자리(x0~x1, y0~y1)가 있음. 앞면은 앞 모서리 y1에서 위로 세우고, 윗면은 그 위에.
@@ -468,6 +568,7 @@ var GAME = (function () {
     ctx.beginPath(); ctx.moveTo(g.x + 30, g.top + 3); ctx.lineTo(g.x + 54, g.top + 3); ctx.lineTo(g.x + 28, g.top + g.lidH - 2); ctx.lineTo(g.x + 10, g.top + g.lidH - 2); ctx.closePath(); ctx.fill();
   }
   function ledgerTag(cx, cy, n) {
+    if (!S.world.rule('ledger')) return;   // 1주차엔 장부가 안 틀려서 안 보여 줌
     var lab = '장부 ' + n, lw = tw(lab, 12 * FS, true) + 10 * FS;
     rr(cx - lw / 2, cy - 9 * FS, lw, 18 * FS, 4 * FS, COL.panel, COL.red, 1.5 * FS);
     txt(lab, cx, cy + 4 * FS, 12 * FS, true, COL.red, 'center');
@@ -490,7 +591,7 @@ var GAME = (function () {
       }
     }
     ctx.fillStyle = COL.fixture; ctx.fillRect(x + 2, front - f.base + 1, w - 4, f.base - 3);
-    var full = crates >= room;
+    var full = crates >= room && S.world.rule('storage');
     ov.push(function () { chip('상온 창고 ' + Math.min(crates, room) + '/' + room + '상자', x + 2, front + 3, full ? COL.redSoft : COL.panel, full ? COL.red : COL.ink); });
   }
   function drawPallet(ov) {
@@ -746,7 +847,7 @@ var GAME = (function () {
   function taskLine(id, people) {
     var base = taskStatus(id, people), away = people.filter(function (s) { return s.errand; });
     if (!away.length) return base;
-    return base + ' · ' + away.map(function (s) { return staffName(s) + ' ' + (s.errand.type === 'check' ? '검수' : '실사') + ' 중'; }).join(', ');
+    return base + ' · ' + away.map(function (s) { return staffName(s) + ' ' + ({ check: '검수', look: '길 건너', count: '실사' }[s.errand.type] || '심부름') + ' 중'; }).join(', ');
   }
   function assignSel(task) {
     var s = S.sel || (S.drag && S.drag.s); if (!s) return;
@@ -763,82 +864,105 @@ var GAME = (function () {
     draw(SPR.char(staffKind(s), 1, 0, 3), S.mouse.x - 24, S.mouse.y - (MOB ? 86 : 40));
   }
 
-  // ---------- 점수판(AI는 숫자만) ----------
-  function drawScore() {
-    var w = S.world, me = w.me, ai = w.ai, d = w.day, x = RX, y = 84, wd = RW, h = 346;
-    card(x, y, wd, h);
-    txt('오늘 성적', x + 20, y + 36, 20, true);
-    var c1 = x + wd - 150, c2 = x + wd - 22;
-    ctx.save(); ctx.beginPath(); ctx.rect(c1 - 52, y + 10, 32, 34); ctx.clip(); draw(SPR.char('mgr', 0, 0, 2), c1 - 52, y + 8); ctx.restore();
-    txt('나', c1 + 2, y + 36, 16, true, COL.green, 'right');
-    ctx.save(); ctx.beginPath(); ctx.rect(c2 - 66, y + 4, 34, 40); ctx.clip(); draw(SPR.bot(2, Math.floor(S.realT * 2) % 2, 2), c2 - 66, y + 4); ctx.restore();
-    txt('AI', c2, y + 36, 16, true, COL.orange, 'right');
-    var a = me.stats[d], b = ai.stats[d];
-    var rows = [
-      ['매출', won(a.sales), won(b.sales)],
-      ['결품', a.stockouts + '건 · ' + pct(soRate(me, d)), b.stockouts + '건 · ' + pct(soRate(ai, d)), true],
-      ['폐기', won(a.waste), won(b.waste), true],
-      ['떠난 손님', a.lost + '명', b.lost + '명'],
-      ['넘어온 손님', a.crossIn + '명', b.crossIn + '명']
-    ];
-    rows.forEach(function (r, k) {
-      var ry = y + 74 + k * 40;
-      ctx.fillStyle = COL.line; ctx.fillRect(x + 18, ry - 24, wd - 36, 1);
-      txt(r[0], x + 20, ry, 15, false, COL.sub);
-      txt(r[1], c1 + 2, ry, 16, true, COL.ink, 'right');
-      txt(r[2], c2, ry, 16, true, COL.ink, 'right');
+  // ---------- 이번 주 카드: 내 숫자만. 길 건너는 둘러보기·조사원으로 ----------
+  function weekRows(store, wk, upTo) {
+    var s = store.weekSum(wk, upTo);
+    return [['순이익', man(s.profit)], ['매출', won(s.sales)], ['결품률', pct(s.so)], ['폐기', won(s.waste)], ['떠난 손님', s.lost + '명']];
+  }
+  function myFans() {
+    var w = S.world;
+    return w.fans.filter(function (f) { return f.own === 'p' || f.at === 'p'; }).map(function (f) {
+      return { name: SD.shortName(P[f.i]), here: f.at === 'p', hearts: f.hearts, won: f.own === 'a' };
     });
-    // 누적 순이익
-    var pm = me.totalProfit(), pa = ai.totalProfit(), gap = pm - pa;
-    var by = y + 264;
-    rr(x + 16, by, wd - 32, 68, 10, gap >= 0 ? COL.greenSoft : COL.orangeSoft);
-    txt('순이익 누계  나 ' + man(pm) + ' · AI ' + man(pa), x + 30, by + 24, 13, false, COL.sub);
-    txt(Math.abs(gap) < 1 ? '아직 똑같아요' : (gap > 0 ? '내가 ' : 'AI가 ') + won(Math.abs(gap)) + '원 앞서요', x + 30, by + 52, 20, true, gap >= 0 ? COL.green : COL.orange);
+  }
+  function hearts(n) { var s = ''; for (var k = 0; k < 3; k++) s += k < n ? '♥' : '♡'; return s; }
+  function intelLine() {
+    var it = S.intel, w = S.world;
+    if (!it) return '길 건너 숫자는 안 보여요. 둘러보면 대략, 조사원을 쓰면 정확히 알아요.';
+    var when = it.day === w.day ? '오늘 ' + SD.fmtTime(it.t) : (w.day - it.day) + '일 전';
+    return (it.type === 'spy' ? '조사원(' : '둘러보기(') + when + '): ' + it.text;
+  }
+  function doLook() {
+    var me = S.world.me;
+    if (me.helper('look')) { say('벌써 한 명이 길 건너에 가 있어요.', 'info'); return; }
+    var s = me.sendLook();
+    say(s ? subj(s) + ' 길 건너를 둘러보러 갔어요(30분).' : '보낼 사람이 없어요.', 'info');
+  }
+  function doSpy() {
+    var me = S.world.me;
+    if (!me.hireResearch()) say('시장조사원은 하루 한 번만 불러요.', 'info'); else pullEvents();
+  }
+  function drawWeekCard() {
+    var w = S.world, me = w.me, wk = w.week(), x = RX, y = 84, wd = RW, h = 300;
+    card(x, y, wd, h);
+    txt('이번 주 · ' + (wk + 1) + '주차', x + 20, y + 34, 19, true);
+    txt((w.day % 7 + 1) + '/7일', x + wd - 20, y + 34, 14, false, COL.sub, 'right');
+    weekRows(me, wk, w.day).forEach(function (r, k) {
+      var ry = y + 66 + k * 27;
+      txt(r[0], x + 20, ry, 14, false, COL.sub);
+      txt(r[1], x + wd - 20, ry, 16, true, k === 0 ? (me.weekSum(wk, w.day).profit >= 0 ? COL.ink : COL.red) : COL.ink, 'right');
+    });
+    // 단골
+    var fy = y + 206, cx = x + 20;
+    txt('단골', cx, fy, 13, false, COL.sub); cx += 36;
+    myFans().forEach(function (f) {
+      var s = f.here ? f.name + ' ' + hearts(f.hearts) : f.name + ' 떠남';
+      var wd2 = tw(s, 12, true) + 12;
+      if (cx + wd2 > x + wd - 14) return;
+      rr(cx, fy - 15, wd2, 21, 6, f.here ? (f.won ? COL.greenSoft : COL.panel) : COL.redSoft, f.here ? COL.line : COL.red, 1.2);
+      txt(s, cx + 6, fy, 12, true, f.here ? (f.hearts < 2 ? COL.red : COL.ink) : COL.red);
+      cx += wd2 + 6;
+    });
+    // 길 건너
+    var by = y + 222;
+    rr(x + 14, by, wd - 28, 70, 9, COL.orangeSoft);
+    var ls = wrap(intelLine(), wd - 206, 12, false), lsz = 12;
+    if (ls.length > 3) { lsz = 11; ls = wrap(intelLine(), wd - 206, 11, false); }
+    ls.slice(0, 4).forEach(function (l, k) { txt(l, x + 24, by + (ls.length > 3 ? 16 : 19) + k * (ls.length > 3 ? 15 : 17), lsz, false, COL.ink); });
+    var busy = !!me.helper('look');
+    button(busy ? '둘러보는 중' : '둘러보기', x + wd - 176, by + 8, 74, 54, doLook, { size: 13, disabled: busy || S.scene !== 'play' });
+    button('조사원', x + wd - 96, by + 8, 74, 54, doSpy, { size: 13, fill: COL.yellowSoft, disabled: me.spyDay === w.day || S.scene !== 'play' });
+    txt('3만 원', x + wd - 59, by + 52, 10, false, COL.sub, 'center');
   }
 
   // ---------- 발주 카드 ----------
-  function weatherRows(arr, n) {
-    var me = S.world.me, fw = S.world.weather.forecast[arr], list = [];
+  function arrLabel(arr) { return arr === S.world.day + 1 ? '내일' : '모레'; }
+  function orderCounts(arr) {
+    var w = S.world, me = w.me, n = 0, pr = 0, ed = 0;
     P.forEach(function (p, i) {
-      var m = SD.wMult(p, fw) * SD.WEATHER[fw].traffic, q = me.orderQty(i, arr), r = me.recommend(i, arr, 'base');
-      var edited = me.override[arr] && me.override[arr][i] != null;
-      list.push({ i: i, m: m, q: q, r: r, edited: edited, score: (edited ? 100 : 0) + Math.abs(m - 1) * p.base });
+      if (!me.orderable(i, arr)) return;
+      n++;
+      if (w.promoType(i, arr)) pr++;
+      if (me.override[arr] && me.override[arr][i] != null) ed++;
     });
-    list.sort(function (a, b) { return b.score - a.score; });
-    return list.filter(function (o) { return o.edited || Math.abs(o.m - 1) > 0.15; }).slice(0, n);
+    return { n: n, promo: pr, edited: ed };
+  }
+  function cycleNote(arr) {
+    var me = S.world.me, names = [];
+    CATS.forEach(function (c, ci) { if (BY_CAT[ci].some(function (p) { return me.orderable(p.idx, arr); })) names.push(c.name.split('·')[0]); });
+    return names.join('·');
   }
   function drawOrderCard() {
-    var w = S.world, me = w.me, x = RX, y = 442, wd = RW, h = 198;
+    var w = S.world, me = w.me, x = RX, y = 396, wd = RW, h = 176;
     card(x, y, wd, h);
-    var arr = me.orderDay();
-    if (arr == null) {
-      txt('발주', x + 20, y + 36, 20, true);
-      txt('남은 발주가 없어요. 5일째 아침이 마지막 입고예요.', x + 20, y + 70, 14, false, COL.sub);
-      return;
-    }
-    var fw = w.weather.forecast[arr];
-    txt((arr === w.day + 1 ? '내일' : '모레') + ' 아침 들어올 발주', x + 20, y + 36, 19, true);
-    draw(SPR.weather(fw, 2), x + wd - 52, y + 12);
-    txt('예보 ' + WNAME[fw], x + wd - 58, y + 35, 14, false, COL.sub, 'right');
-    var edited = me.override[arr] ? Object.keys(me.override[arr]).length : 0;
-    txt('추천대로 ' + (P.length - edited) + '품목 · 내가 고친 ' + edited + '품목', x + 20, y + 60, 13, false, COL.sub);
-    outlookLine(me.outlook(arr), x + 20, y + 84, 13, true);
-    var rows = weatherRows(arr, 1);
-    if (!rows.length) txt('예보로 크게 달라질 품목은 없어요.', x + 20, y + 122, 14, false, COL.ink);
-    rows.forEach(function (o, k) {
-      var ry = y + 98 + k * 40;
-      rr(x + 16, ry, wd - 32, 34, 8, COL.panel, COL.line, 1.5);
-      txt(P[o.i].name, x + 28, ry + 22, 14, true);
-      txt((o.m >= 1 ? '예보 ×' : '예보 ×') + (Math.round(o.m * 10) / 10), x + 200, ry + 22, 12, false, COL.sub);
-      txt('추천 ' + o.r, x + wd - 82, ry + 22, 12, false, COL.sub, 'right');
-      txt(o.q + '개', x + wd - 28, ry + 22, 16, true, o.edited ? COL.green : COL.ink, 'right');
-    });
-    button('발주서 열기', x + 16, y + h - 50, wd - 32, 38, openOrder, { fill: COL.green, color: '#FFFDF8' });
+    var arr = me.orderDay(), fw = w.weather.forecast[arr];
+    txt(arrLabel(arr) + '(' + wday(arr) + ') 아침 들어올 발주', x + 20, y + 32, 18, true);
+    draw(SPR.weather(fw, 2), x + wd - 48, y + 8);
+    txt('예보 ' + WNAME[fw], x + wd - 54, y + 31, 13, false, COL.sub, 'right');
+    var left = w.t < C.CUTOFF ? C.CUTOFF - w.t : null, red = left != null && left < 60;
+    txt(left != null ? '마감까지 ' + fmtDur(left) : '오늘 발주는 마감 · 다음은 내일 10시', x + 20, y + 56, 14, true, red ? COL.red : COL.ink);
+    var frac = left != null ? 1 - left / (C.CUTOFF - C.OPEN) : 1;
+    rr(x + wd - 118, y + 47, 98, 9, 4.5, '#ECE7E0');
+    rr(x + wd - 118, y + 47, Math.max(9, 98 * frac), 9, 4.5, red ? COL.red : COL.fixture);
+    var oc = orderCounts(arr);
+    fitTxt('이번엔 ' + cycleNote(arr) + ' ' + oc.n + '품목' + (oc.promo ? ' · 행사 ' + oc.promo : '') + (oc.edited ? ' · 고침 ' + oc.edited : ''), x + 20, y + 80, wd - 40, 13, false, COL.sub, 'left', 11);
+    outlookLine(me.outlook(arr), x + 20, y + 104, 13, true);
+    button('발주서 열기', x + 16, y + h - 54, wd - 32, 40, function () { S.promoOnly = false; openOrder(); }, { fill: COL.green, color: '#FFFDF8' });
   }
   // 자리 전망 한 줄: 상온 창고 n/14상자 · 냉장 남는 자리 n · 냉동 n. 넘치면 빨강
   function outlookParts(o, short) {
     return [
-      { t: (short ? '창고 ' : '상온 창고 ') + o.amb + '/' + o.room + '상자', bad: o.amb > o.room },
+      { t: (short ? '창고 ' : '상온 창고 ') + o.amb + '/' + o.room + '상자', bad: o.amb > o.room && S.world.rule('storage') },
       { t: o.cold.over ? '냉장 ' + o.cold.over + '개 넘침' : (short ? '냉장 자리 ' : '냉장 남는 자리 ') + o.cold.left, bad: o.cold.over > 0 },
       { t: o.frozen.over ? '냉동 ' + o.frozen.over + '개 넘침' : (short ? '냉동 자리 ' : '냉동 남는 자리 ') + o.frozen.left, bad: o.frozen.over > 0 }
     ];
@@ -852,57 +976,67 @@ var GAME = (function () {
     });
   }
   function openOrder() {
+    if (S.scene !== 'play' && S.scene !== 'dayEnd') return;
     var arr = S.world.me.orderDay();
-    if (arr == null) { say('남은 발주가 없어요.', 'info'); return; }
     S.orderArr = arr; S.orderFrom = S.scene; S.scene = 'order';
-    var top = weatherRows(arr, 1)[0];
-    if (top) S.ocat = CAT_IDX[P[top.i].category];
+    var me = S.world.me;
+    if (!BY_CAT[S.ocat || 0].some(function (p) { return me.orderable(p.idx, arr); })) {
+      for (var ci = 0; ci < CATS.length; ci++) if (BY_CAT[ci].some(function (p) { return me.orderable(p.idx, arr); })) { S.ocat = ci; break; }
+    }
   }
 
-  // ---------- 투자 ----------
+  // ---------- 투자: 공사·준비 시간이 끝나야 들어옴 ----------
   var INVEST = [
-    { key: 'kiosk', name: '키오스크', desc: '계산대 한 자리 더 · 분실 조금 늘어남', fee: C.KIOSK_FEE },
-    { key: 'rack', name: '창고 선반 한 단', desc: '상온 창고 자리 +' + C.RACK_ADD + '상자 · 통로에 덜 쌓여요', fee: C.RACK_FEE }
+    { key: 'kiosk', name: '키오스크', desc: '계산대 한 자리 더 · 분실 조금 늘어요', fee: C.KIOSK_FEE },
+    { key: 'rack', name: '창고 선반 한 단', desc: '상온 창고 +' + C.RACK_ADD + '상자', fee: C.RACK_FEE },
+    { key: 'cctv', name: 'CCTV', desc: '분실이 크게 줄어요', fee: C.CCTV_FEE },
+    { key: 'night', name: '심야 영업', desc: '자정까지 열어요 · 밤 시급 1.5배', fee: 0 }
   ];
-  function drawInvest() {
-    var me = S.world.me, x = RX, y = 652, wd = RW, h = 200;
-    card(x, y, wd, h);
-    txt('투자', x + 20, y + 34, 19, true);
-    txt('하루 사용료 · 언제든 들이고 뺄 수 있어요', x + 70, y + 33, 12, false, COL.sub);
-    var items = INVEST;
-    items.forEach(function (it, k) {
-      var ry = y + 52 + k * 70, on = me[it.key];
-      rr(x + 16, ry, wd - 32, 60, 9, on ? COL.greenSoft : COL.panel, on ? COL.green : COL.line, 2);
-      txt(it.name, x + 30, ry + 25, 16, true);
-      txt(it.desc, x + 30, ry + 47, 12, false, COL.sub);
-      draw(SPR.coin(1), x + wd - 200, ry + 15);
-      txt(won(it.fee) + '/일', x + wd - 114, ry + 30, 13, true, COL.ink, 'right');
-      button(on ? '빼기' : '들이기', x + wd - 104, ry + 13, 76, 34, function () { toggleInvest(it); },
-        { size: 14, fill: on ? COL.panel : COL.yellowSoft, disabled: S.scene !== 'play' });
-    });
+  function invState(it) {
+    var me = S.world.me, b = me.build;
+    if (me[it.key]) return { on: true };
+    if (b && b.key === it.key) return { building: true, frac: 1 - b.left / b.total, left: b.left };
+    if (b) return { blocked: true };
+    return {};
   }
-  function toggleInvest(it) {
-    var me = S.world.me;
-    me[it.key] = !me[it.key];
-    if (me[it.key]) {
-      me.st().fees += it.fee;
-      if (it.key === 'kiosk') say('키오스크를 들였어요. 오늘 사용료 30,000원. 손님이 스스로 계산해요(조금 느려요).', 'info');
-      else say('창고에 선반 한 단을 달았어요. 상자 ' + me.room() + '개까지 들어가요. 하루 ' + won(it.fee) + '원.', 'info');
-    } else say(it.key === 'kiosk' ? '키오스크를 뺐어요.' : '창고 선반을 뺐어요. 상자 ' + me.room() + '개까지 들어가요.', 'info');
+  function invAct(it) {
+    var me = S.world.me, st = invState(it);
+    if (st.on) { me.removeInvest(it.key); say(it.name + '을(를) 뺐어요.'.replace('을(를)', SD.josa(it.name, '을', '를').slice(it.name.length)), 'info'); return; }
+    if (st.building) { me.cancelBuild(); say(it.name + ' 공사를 멈췄어요. 돈은 안 나가요.', 'info'); return; }
+    if (me.startBuild(it.key)) say(it.name + ' 공사를 시작했어요. ' + fmtDur(C.BUILD[it.key]) + ' 걸려요(문 연 시간 기준).', 'info');
+  }
+  function drawInvest() {
+    var x = RX, y = 584, wd = RW, h = 268;
+    card(x, y, wd, h);
+    txt('투자', x + 20, y + 32, 18, true);
+    txt('공사가 끝나야 들어와요 · 한 번에 하나', x + 66, y + 31, 12, false, COL.sub);
+    INVEST.forEach(function (it, k) {
+      var ry = y + 46 + k * 54, st = invState(it);
+      rr(x + 14, ry, wd - 28, 48, 9, st.on ? COL.greenSoft : COL.panel, st.on ? COL.green : COL.line, 2);
+      txt(it.name, x + 26, ry + 21, 15, true);
+      txt(it.fee ? won(it.fee) + '원/일' : '사용료 없음', x + 26 + tw(it.name, 15, true) + 10, ry + 21, 12, false, COL.sub);
+      if (st.building) {
+        rr(x + 26, ry + 31, 150, 8, 4, '#ECE7E0');
+        rr(x + 26, ry + 31, Math.max(8, 150 * st.frac), 8, 4, COL.green);
+        txt('남은 ' + fmtDur(st.left), x + 184, ry + 39, 11, false, COL.sub);
+      } else txt(it.desc + (st.on ? '' : ' · ' + fmtDur(C.BUILD[it.key])), x + 26, ry + 39, 12, false, COL.sub);
+      var lab = st.on ? '빼기' : st.building ? '멈추기' : st.blocked ? '대기' : '짓기';
+      button(lab, x + wd - 92, ry + 7, 66, 34, function () { invAct(it); },
+        { size: 14, fill: st.on || st.building ? COL.panel : COL.yellowSoft, disabled: st.blocked || S.scene !== 'play' });
+    });
   }
 
   // ---------- 문자중계 ----------
+  function tickRed(it) { return /found|caught|complaint|cross|fanLost|aisle|over/.test(it.type) || (it.type === 'talk' && it.bad); }
   function drawTicker() {
     var y = 862;
     ctx.fillStyle = COL.panel; ctx.fillRect(0, y, W, H - y);
     ctx.fillStyle = COL.ink; ctx.fillRect(0, y, W, 2.5);
     var it = S.tick;
     if (!it) return;
-    var red = /found|caught|complaint|cross/.test(it.type);
     txt(SD.fmtTime(it.t), 28, y + 26, 16, true, COL.sub);
-    txt(it.text, 92, y + 26, 16, it.big, red ? COL.red : COL.ink);
-    var n = S.ticker.length;
-    txt('중계 ' + n + '줄', W - 28, y + 26, 13, false, COL.faint, 'right');
+    fitTxt(it.text, 92, y + 26, W - 220, 16, it.big, tickRed(it) ? COL.red : COL.ink);
+    txt('중계 ' + S.ticker.length + '줄', W - 28, y + 26, 13, false, COL.faint, 'right');
   }
   function drawPaused() {
     var x = OX + SW / 2 - 130, y = OY + 18;
@@ -910,10 +1044,43 @@ var GAME = (function () {
     txt('일시정지 · Space로 계속', x + 130, y + 26, 16, true, '#FFFDF8', 'center');
   }
 
-  // ---------- 발주서 ----------
+  // ---------- 발주서: 오늘 시킬 수 있는 품목만, 행사만 토글 ----------
+  function promoOf(i, arr) {
+    var w = S.world, ps = w.promosOf(w.week(arr));
+    for (var k = 0; k < ps.length; k++) if (ps[k].i === i) return ps[k];
+    return null;
+  }
+  function promoLift(pr) { return '×' + (Math.round(pr.lift * 10) / 10).toFixed(1); }
+  function orderLines(arr) {
+    var me = S.world.me, lines = [];
+    CATS.forEach(function (c, ci) {
+      var list = BY_CAT[ci].filter(function (p) { return me.orderable(p.idx, arr) && (!S.promoOnly || promoOf(p.idx, arr)); });
+      if (!list.length) return;
+      lines.push({ head: ci });
+      list.forEach(function (p) { lines.push({ i: p.idx }); });
+    });
+    return lines;
+  }
+  function prepPromo(arr) {
+    var me = S.world.me, n = 0;
+    P.forEach(function (p, i) {
+      if (!me.orderable(i, arr) || !promoOf(i, arr)) return;
+      me.setOrder(i, arr, Math.max(me.orderQty(i, arr), me.recommend(i, arr, 'base', 1))); n++;
+    });
+    say(n ? '행사 상품 ' + n + '개를 행사 반응만큼 늘렸어요.' : '이번 발주엔 행사 상품이 없어요.', 'info');
+  }
+  function noteFor(i, arr, q, wide) {
+    var me = S.world.me, p = P[i], fw = S.world.weather.forecast[arr], pr = promoOf(i, arr);
+    var ovr = me.overAt(i, arr, q);
+    if (ovr) return { t: '자리 넘쳐 ' + ovr + '개 버림', c: COL.red, b: true };
+    if (pr) return { t: pr.type + ' ' + promoLift(pr) + (wide && pr.why.length ? ' · ' + pr.why.join(' · ') : ''), c: COL.ink, b: true, promo: pr };
+    var m = SD.wMult(p, fw, arr) * SD.WEATHER[fw].traffic;
+    if (Math.abs(m - 1) > 0.08) return { t: (m > 1 ? '예보로 더 나감 ×' : '예보로 덜 나감 ×') + (Math.round(m * 100) / 100), c: m > 1 ? COL.ink : COL.sub, b: false };
+    return null;
+  }
   function drawOrderSheet() {
     var w = S.world, me = w.me, arr = S.orderArr;
-    if (me.orderDay() !== arr) { arr = S.orderArr = me.orderDay(); if (arr == null) { S.scene = S.orderFrom || 'play'; return; } }
+    if (me.orderDay() !== arr) { arr = S.orderArr = me.orderDay(); }
     var x = 48, y = 28, wd = W - 96, h = H - 56;
     card(x, y, wd, h);
     var fw = w.weather.forecast[arr];
@@ -921,57 +1088,77 @@ var GAME = (function () {
     txt((arr + 1) + '일째(' + wday(arr) + ') 아침 입고 · 마감 ' + (arr === w.day + 1 ? '오늘' : '내일') + ' 오전 10시', x + 140, y + 44, 16, false, COL.sub);
     draw(SPR.weather(fw, 2), x + 520, y + 20);
     txt('그날 예보 ' + WNAME[fw], x + 560, y + 44, 16, true);
-    txt('추천 수량은 최근 판매와 장부로만 계산해요. 날씨와 장부 오류는 몰라요.', x + 28, y + 74, 14, false, COL.sub);
+    fitTxt('이번엔 ' + cycleNote(arr) + '를 시켜요. 매일: 도시락·김밥·유제품·빵 / 이틀마다: 음료·주류·라면·과자·아이스크림 / 사흘마다: 생활용품', x + 28, y + 74, wd - 56, 14, false, COL.sub, 'left', 12);
     outlookLine(me.outlook(arr), x + 28, y + 102, 15);
-    txt('상온은 창고가 차면 통로에 쌓이고, 냉장·냉동은 매대가 끝이라 넘치면 버려요', x + wd - 28, y + 102, 13, false, COL.sub, 'right');
-    button('추천대로 되돌리기', x + wd - 360, y + 20, 170, 40, function () { delete me.override[arr]; }, { size: 15 });
-    button('닫기', x + wd - 178, y + 20, 150, 40, closeOrder, { size: 16, fill: COL.green, color: '#FFFDF8' });
-    // 줄 만들기
-    var lines = [];
-    CATS.forEach(function (c, ci) { lines.push({ head: ci }); BY_CAT[ci].forEach(function (p) { lines.push({ i: p.idx }); }); });
-    var half = 0, bestMax = 1e9;
-    lines.forEach(function (ln, k) { if (ln.head != null && k > 0) { var m = Math.max(k, lines.length - k); if (m < bestMax) { bestMax = m; half = k; } } });
-    var top = y + 136, colW = (wd - 84) / 2, lh = Math.min(24, (y + h - 18 - top) / bestMax);
-    [0, 1].forEach(function (col) {
+    txt('추천은 최근 판매·장부·요일로만 계산해요. 날씨·행사는 몰라요.', x + wd - 28, y + 102, 13, false, COL.sub, 'right');
+    // 위 버튼: 전체 / 행사만, 행사 대비, 되돌리기, 닫기
+    var bx = x + wd - 620;
+    [['전체', false], ['행사만', true]].forEach(function (b, k) {
+      var on = S.promoOnly === b[1];
+      button(b[0], bx + k * 86, y + 20, 80, 40, function () { S.promoOnly = b[1]; },
+        { fill: on ? COL.ink : COL.panel, color: on ? '#FFFDF8' : COL.ink, size: 15, flat: true });
+    });
+    button('행사 대비', bx + 182, y + 20, 110, 40, function () { prepPromo(arr); }, { size: 15, fill: COL.yellowSoft });
+    button('추천대로', bx + 300, y + 20, 120, 40, function () { delete me.override[arr]; }, { size: 15 });
+    button('닫기', bx + 430, y + 20, 160, 40, closeOrder, { size: 16, fill: COL.green, color: '#FFFDF8' });
+    var lines = orderLines(arr), top = y + 140;
+    if (!lines.length) {
+      txt(S.promoOnly ? (w.week(arr) < 1 ? '본사 행사는 2주차부터 시작해요.' : '이번 발주에 들어가는 행사 상품이 없어요.') : '이번엔 시킬 품목이 없어요.', x + 28, top + 20, 17, false, COL.sub);
+      return;
+    }
+    // 행사만: 한 줄로 넓게(이유까지)
+    var cols = S.promoOnly ? 1 : 2, half = lines.length;
+    if (cols === 2) {
+      var bestMax = 1e9;
+      lines.forEach(function (ln, k) { if (ln.head != null && k > 0) { var m = Math.max(k, lines.length - k); if (m < bestMax) { bestMax = m; half = k; } } });
+      if (bestMax === 1e9) { cols = 1; half = lines.length; }
+    }
+    var rows = cols === 2 ? Math.max(half, lines.length - half) : lines.length;
+    var colW = cols === 2 ? (wd - 84) / 2 : wd - 56, lh = Math.min(28, (y + h - 18 - top) / rows);
+    for (var col = 0; col < cols; col++) {
       var cx = x + 28 + col * (colW + 28);
-      var heads = ['상품', '자리', '장부', '매대', '어제', '추천', '발주', '예보 영향'];
+      var heads = ['상품', '자리', '장부', '매대', '어제', '추천', '발주', '메모'];
       var hxs = [0, 190, 240, 295, 350, 410, 500, colW - 4];
       heads.forEach(function (hd, k) { txt(hd, cx + hxs[k], top - 8, 12, false, COL.sub, k === 0 ? 'left' : (k === 7 ? 'right' : 'center')); });
       var part = col === 0 ? lines.slice(0, half) : lines.slice(half);
-      part.forEach(function (ln, k) {
-        var ly = top + k * lh;
-        if (ln.head != null) {
-          var cat = CATS[ln.head];
-          ctx.fillStyle = '#F1EDE7'; ctx.fillRect(cx - 6, ly + 1, colW + 10, lh - 2);
-          txt(cat.name, cx, ly + 16, 14, true);
-          button('−20%', cx + colW - 128, ly + 1, 60, lh - 3, function () { catScale(ln.head, arr, 0.8); }, { size: 12, flat: true });
-          button('+20%', cx + colW - 62, ly + 1, 60, lh - 3, function () { catScale(ln.head, arr, 1.2); }, { size: 12, flat: true });
-          return;
-        }
-        var i = ln.i, p = P[i], v = me.inv[i];
-        var q = me.orderQty(i, arr), r = me.recommend(i, arr, 'base'), ed = me.override[arr] && me.override[arr][i] != null && q !== r;
-        var alive = me.shelfAlive(i);
-        var yest = w.day > 0 ? (me.sales[i][w.day - 1] || 0) : '−';
-        txt(p.name, cx, ly + 16, 14, ed, ed ? COL.green : COL.ink);
-        txt(String(p.cap), cx + 190, ly + 16, 13, false, COL.sub, 'center');
-        txt(String(v.ledger), cx + 240, ly + 16, 14, false, COL.ink, 'center');
-        txt(String(alive), cx + 295, ly + 16, 14, alive === 0, alive === 0 ? COL.red : COL.ink, 'center');
-        txt(String(yest), cx + 350, ly + 16, 14, false, COL.sub, 'center');
-        txt(String(r), cx + 410, ly + 16, 14, false, COL.sub, 'center');
-        button('−', cx + 452, ly + 1, 24, lh - 3, function () { me.setOrder(i, arr, q - 1); }, { size: 14, flat: true });
-        var ovr = me.overAt(i, arr, q);
-        txt(String(q), cx + 500, ly + 16, 15, true, ovr ? COL.red : ed ? COL.green : COL.ink, 'center');
-        button('+', cx + 524, ly + 1, 24, lh - 3, function () { me.setOrder(i, arr, q + 1); }, { size: 14, flat: true });
-        var m = SD.wMult(p, fw) * SD.WEATHER[fw].traffic;
-        if (ovr) txt('자리 넘쳐 ' + ovr + '개 버림', cx + colW - 4, ly + 16, 12, true, COL.red, 'right');
-        else if (Math.abs(m - 1) > 0.12) txt((m > 1 ? '많이 나감 ×' : '덜 나감 ×') + (Math.round(m * 10) / 10), cx + colW - 4, ly + 16, 12, m > 1, m > 1 ? COL.ink : COL.sub, 'right');
-        if (k % 2 === 1) { ctx.fillStyle = 'rgba(52,46,50,0.03)'; ctx.fillRect(cx - 6, ly, colW + 10, lh); }
-      });
-    });
+      part.forEach(function (ln, k) { orderRow(ln, cx, top + k * lh, colW, lh, arr, k, cols === 1); });
+    }
+  }
+  function orderRow(ln, cx, ly, colW, lh, arr, k, wide) {
+    var w = S.world, me = w.me;
+    if (ln.head != null) {
+      var cat = CATS[ln.head];
+      ctx.fillStyle = '#F1EDE7'; ctx.fillRect(cx - 6, ly + 1, colW + 10, lh - 2);
+      txt(cat.name, cx, ly + lh / 2 + 5, 14, true);
+      txt({ 1: '매일', 2: '이틀마다', 3: '사흘마다' }[BY_CAT[ln.head][0].cycle] || '', cx + tw(cat.name, 14, true) + 10, ly + lh / 2 + 5, 12, false, COL.sub);
+      button('−20%', cx + colW - 128, ly + 1, 60, lh - 3, function () { catScale(ln.head, arr, 0.8); }, { size: 12, flat: true });
+      button('+20%', cx + colW - 62, ly + 1, 60, lh - 3, function () { catScale(ln.head, arr, 1.2); }, { size: 12, flat: true });
+      return;
+    }
+    var i = ln.i, p = P[i], v = me.inv[i], mid = ly + lh / 2 + 5;
+    var q = me.orderQty(i, arr), r = me.recommend(i, arr, 'base'), ed = me.override[arr] && me.override[arr][i] != null && q !== r;
+    var alive = me.shelfAlive(i);
+    var yest = w.day > 0 ? (me.sales[i][w.day - 1] || 0) : '−';
+    var pr = promoOf(i, arr), nx = cx;
+    if (pr) { tag(cx, mid - 12, 0.9); nx += 22; }
+    fitTxt(p.name, nx, mid, 186 - (nx - cx), 14, ed, ed ? COL.green : COL.ink, 'left', 11);
+    txt(String(p.cap), cx + 190, mid, 13, false, COL.sub, 'center');
+    txt(String(v.ledger), cx + 240, mid, 14, false, COL.ink, 'center');
+    txt(String(alive), cx + 295, mid, 14, alive === 0, alive === 0 ? COL.red : COL.ink, 'center');
+    txt(String(yest), cx + 350, mid, 14, false, COL.sub, 'center');
+    txt(String(r), cx + 410, mid, 14, false, COL.sub, 'center');
+    button('−', cx + 452, ly + 1, 24, lh - 3, function () { me.setOrder(i, arr, q - 1); }, { size: 14, flat: true });
+    var ovr = me.overAt(i, arr, q);
+    txt(String(q), cx + 500, mid, 15, true, ovr ? COL.red : ed ? COL.green : COL.ink, 'center');
+    button('+', cx + 524, ly + 1, 24, lh - 3, function () { me.setOrder(i, arr, q + 1); }, { size: 14, flat: true });
+    var nt = noteFor(i, arr, q, wide);
+    if (nt) fitTxt(nt.t, cx + 560, mid, colW - 564, 12, nt.b, nt.c, 'left', 11);
+    if (k % 2 === 1) { ctx.fillStyle = 'rgba(52,46,50,0.03)'; ctx.fillRect(cx - 6, ly, colW + 10, lh); }
   }
   function catScale(ci, arr, f) {
     var me = S.world.me;
     BY_CAT[ci].forEach(function (p) {
+      if (!me.orderable(p.idx, arr)) return;
       var q = me.orderQty(p.idx, arr);
       var n = f > 1 ? Math.max(q + 1, Math.round(q * f)) : Math.min(q - 1, Math.round(q * f));
       me.setOrder(p.idx, arr, Math.max(0, n));
@@ -984,43 +1171,21 @@ var GAME = (function () {
   }
 
   // ---------- 하루 끝 ----------
-  function dayHighlights(d) {
-    var me = S.world.me, st = me.stats[d], out = [];
-    if (st.found) out.push('실사로 장부 어긋남 ' + st.found + '건을 찾아 고쳤어요(' + st.foundUnits + '개).');
-    if (st.caught) out.push('검수로 안 온 물건 ' + st.caught + '줄을 잡았어요. 그만큼 돈을 안 냈어요.');
-    if (st.missBilled) out.push('검수 안 한 줄 중 안 온 물건 값 ' + won(st.missBilled) + '원을 그대로 냈어요.');
-    if (st.discUnits) out.push('마감 할인으로 ' + st.discUnits + '개를 팔았어요.');
-    if (st.wasteUnits) out.push('문 닫고 폐기 ' + st.wasteUnits + '개(원가 ' + won(st.waste) + '원).');
-    if (st.crossOut) out.push('못 사고 길 건너로 간 손님 ' + st.crossOut + '명, 건너온 손님 ' + st.crossIn + '명.');
-    if (st.lostQueue) out.push('줄이 길어 그냥 나간 손님 ' + st.lostQueue + '명.');
-    if (!out.length) out.push('조용한 하루였어요.');
-    return out.slice(0, 5);
-  }
   // 하루 끝 원인 정리: 결과마다 왜 그랬는지 한 줄씩(숨은 규칙도 여기서 드러남)
   function dayCauses(d) {
     var me = S.world.me, a = me.stats[d], out = [], why = a.soWhy || {};
     function join(list) { return list.filter(function (x) { return x[1] > 0; }).map(function (x) { return x[0] + ' ' + x[1]; }).join(' · '); }
-    if (a.stockouts) out.push({ k: '결품 ' + a.stockouts + '건', t: join([['장부 어긋남', why.ledger || 0], ['창고엔 있는데 진열 못함', why.shelve || 0], ['발주 모자람', why.order || 0]]) });
+    if (a.stockouts) out.push({ k: '결품 ' + a.stockouts + '번', t: join([['장부 어긋남', why.ledger || 0], ['창고엔 있는데 진열 못함', why.shelve || 0], ['발주 모자람', why.order || 0], ['행사 상품', a.promoSO || 0]]) });
     var other = Math.max(0, a.expWaste - a.fifoWaste);
     if (a.wasteUnits) out.push({ k: '폐기 ' + a.wasteUnits + '개', t: join([['유통기한', other], ['안쪽 것부터 팔려 기한 넘김', a.fifoWaste], ['냉장·냉동 자리 넘침', a.overWaste], ['냉장 상자 못 넣음', a.lateWaste]]) });
     var noGoods = Math.max(0, a.lost - a.lostQueue - a.lostAisle);
     if (a.lost) out.push({ k: '떠난 손님 ' + a.lost + '명', t: join([['물건 없음', noGoods], ['줄이 김', a.lostQueue], ['통로 막힘', a.lostAisle]]) });
+    if (a.fanMiss) out.push({ k: '단골 실망 ' + a.fanMiss + '번', t: '단골이 찾던 상품이 없었어요. 세 번 연속이면 길 건너로 가요.' });
     var slip = join([['지친 검수가 놓친 줄', a.checkSlip], ['지친 계산이 안 찍은 것', a.scanSlip]]);
     if (slip) out.push({ k: '피곤해서', t: slip });
     var good = join([['실사로 고친 장부', a.found], ['검수로 잡은 줄', a.caught], ['마감 할인 판매', a.discUnits || 0]]);
     if (good) out.push({ k: '잘한 것', t: good, good: true });
     return out;
-  }
-  // AI와 가장 크게 갈린 곳(순이익 기준)
-  function gapLine(d) {
-    var w = S.world, a = w.me.stats[d], b = w.ai.stats[d];
-    var parts = [['판매 이익', (a.sales - a.cogs) - (b.sales - b.cogs)], ['폐기', -(a.waste - b.waste)],
-      ['장부 손실', -((a.shrink + a.missBilled) - (b.shrink + b.missBilled))], ['인건비·사용료', -((a.labor + a.fees) - (b.labor + b.fees))]];
-    parts.sort(function (x, y) { return x[1] - y[1]; });
-    var lo = parts[0], hi = parts[parts.length - 1], out = [];
-    if (lo[1] < -3000) out.push('AI보다 ' + lo[0] + '에서 ' + man(-lo[1]).slice(1) + ' 덜 남김');
-    if (hi[1] > 3000) out.push(hi[0] + '에서 ' + man(hi[1]).slice(1) + ' 더 남김');
-    return out.join(' · ') || 'AI와 비슷하게 했어요';
   }
   // 다음 날 해 볼 것: 가장 큰 원인 하나에 맞춘 한 줄
   function nextTip(d) {
@@ -1028,176 +1193,242 @@ var GAME = (function () {
     c.push([(why.ledger || 0) * 1.2, '빈 칸 위 빨간 "장부 N"을 눌러 실사해요. 한가한 오후가 좋아요.']);
     c.push([why.shelve || 0, '아침 진열이 밀려요. 아침엔 진열에 사람을 더 두거나 단기 알바를 불러요.']);
     c.push([(why.order || 0) * 0.8, '발주서에서 예보 영향이 큰 줄을 늘려요.']);
+    c.push([(a.promoSO || 0) * 1.0, '발주서 "행사만"을 눌러 행사 상품을 미리 늘려요. 행사 상품이 없으면 손님이 더 실망해요.']);
+    c.push([(a.fanMiss || 0) * 25, '단골이 찾는 상품은 넉넉히 둬요. 이번 주 카드에 단골 믿음(♥)이 나와요.']);
     c.push([(a.overWaste + a.lateWaste) * 0.8, '발주서의 빨간 "버림" 숫자가 0이 되게 냉장·냉동을 줄여요.']);
     c.push([a.lostQueue * 1.5, '점심·저녁엔 계산대 두 자리를 다 채워요.']);
-    c.push([a.lostAisle * 2, '창고가 넘쳐요. 상온 발주를 줄이거나 창고 선반을 들여요.']);
+    c.push([a.lostAisle * 2, '창고가 넘쳐요. 상온 발주를 줄이거나 창고 선반을 지어요.']);
     c.push([(a.checkSlip + a.scanSlip) * 3, '지친 직원은 잠깐 휴식 칸에 놓아요. 피곤하면 실수가 나요.']);
-    c.push([(a.expWaste) * 0.3, '19시 마감 할인을 하면 버릴 걸 팔 수 있어요.']);
+    c.push([(a.expWaste) * 0.3, '유통기한 알림에 "남을 듯"이 많으면 마감 할인을 해 보세요. 버릴 걸 팔고, 할인 보러 온 손님이 다른 것도 사요.']);
     c.sort(function (x, y) { return y[0] - x[0]; });
     return c[0][0] > 0 ? c[0][1] : '좋았어요. 내일도 이렇게 해 봐요.';
   }
+  function dayRows(d) {
+    var me = S.world.me, a = me.stats[d];
+    return [
+      ['오늘 순이익', man(me.profit(d)), me.profit(d) < 0],
+      ['매출', won(a.sales) + '원'],
+      ['결품', a.stockouts + '번 · ' + pct(soRate(me, d)), soRate(me, d) > 0.25],
+      ['폐기', won(a.waste) + '원'],
+      ['떠난 손님', a.lost + '명']
+    ];
+  }
+  function missionNow() {
+    var w = S.world, r = w.missionValue(w.me, w.week(), w.day), ms = missionShort(r);
+    return '본사 미션 "' + r.m.text + '" · 지금 ' + ms.vs + (ms.done ? ' 달성' : ms.fail ? ' 넘음' : '');
+  }
   function drawDayEnd() {
-    var w = S.world, me = w.me, ai = w.ai, d = w.day;
+    var w = S.world, me = w.me, d = w.day;
     var wd = 800, h = 720, x = W / 2 - wd / 2, y = H / 2 - h / 2;
     card(x, y, wd, h);
-    txt((d + 1) + '일째(' + wday(d) + ') 마감', x + 32, y + 52, 28, true);
+    txt(dayLabel(d) + ' 마감', x + 32, y + 52, 28, true);
     draw(SPR.weather(w.weather.actual[d], 2), x + wd - 70, y + 22);
-    var a = me.stats[d], b = ai.stats[d];
-    var c1 = x + wd - 240, c2 = x + wd - 40;
-    txt('나', c1, y + 100, 16, true, COL.green, 'right');
-    txt('길 건너 AI', c2, y + 100, 16, true, COL.orange, 'right');
-    var rows = [
-      ['오늘 순이익', man(me.profit(d)), man(ai.profit(d))],
-      ['매출', won(a.sales), won(b.sales)],
-      ['결품', a.stockouts + '건 · ' + pct(soRate(me, d)), b.stockouts + '건 · ' + pct(soRate(ai, d))],
-      ['폐기', won(a.waste), won(b.waste)],
-      ['떠난 손님', a.lost + '명', b.lost + '명']
-    ];
-    rows.forEach(function (r, k) {
-      var ry = y + 140 + k * 36;
-      ctx.fillStyle = COL.line; ctx.fillRect(x + 30, ry - 24, wd - 60, 1);
-      txt(r[0], x + 32, ry, 16, false, COL.sub);
-      txt(r[1], c1, ry, 18, true, COL.ink, 'right');
-      txt(r[2], c2, ry, 18, true, COL.ink, 'right');
+    dayRows(d).forEach(function (r, k) {
+      var col = k % 2, row = Math.floor(k / 2), rx = x + 32 + col * 376, ry = y + 104 + row * 40;
+      ctx.fillStyle = COL.line; ctx.fillRect(rx, ry + 12, 352, 1);
+      txt(r[0], rx, ry, 16, false, COL.sub);
+      txt(r[1], rx + 352, ry, 19, true, r[2] ? COL.red : COL.ink, 'right');
     });
-    txt('왜 이렇게 됐나', x + 32, y + 340, 17, true);
-    txt(gapLine(d), x + wd - 32, y + 340, 14, false, COL.sub, 'right');
-    dayCauses(d).forEach(function (c, k) {
-      var ry = y + 372 + k * 28;
+    txt('왜 이렇게 됐나', x + 32, y + 250, 17, true);
+    dayCauses(d).slice(0, 6).forEach(function (c, k) {
+      var ry = y + 282 + k * 28;
       txt(c.k, x + 32, ry, 15, true, c.good ? COL.green : COL.ink);
       fitTxt(c.t, x + 172, ry, wd - 204, 15, false, COL.ink, 'left', 12);
     });
-    rr(x + 24, y + h - 186, wd - 48, 50, 9, COL.yellowSoft, COL.yellow, 1.5);
-    txt('내일 해 볼 것', x + 40, y + h - 155, 15, true);
-    fitTxt(nextTip(d), x + 150, y + h - 155, wd - 196, 15, false, COL.ink, 'left', 12);
-    var nd = d + 1;
-    var fw = w.weather.forecast[nd];
-    rr(x + 24, y + h - 120, wd - 48, 44, 9, '#F1EDE7');
-    draw(SPR.weather(fw, 2), x + 36, y + h - 114);
-    txt('내일(' + wday(nd) + ') 예보 ' + WNAME[fw] + ' · 내일 아침 ' + (me.orders[nd] ? me.orders[nd].reduce(function (s, q) { return s + q; }, 0) : 0) + '개 입고 예정', x + 80, y + h - 92, 15, false);
+    rr(x + 24, y + h - 220, wd - 48, 50, 9, COL.yellowSoft, COL.yellow, 1.5);
+    txt('내일 해 볼 것', x + 40, y + h - 189, 15, true);
+    fitTxt(nextTip(d), x + 150, y + h - 189, wd - 196, 15, false, COL.ink, 'left', 12);
+    var nd = d + 1, fw = w.weather.forecast[nd];
+    rr(x + 24, y + h - 158, wd - 48, 76, 9, '#F1EDE7');
+    draw(SPR.weather(fw, 2), x + 36, y + h - 150);
+    fitTxt('내일(' + wday(nd) + ') 예보 ' + WNAME[fw] + ' · 아침 ' + (me.orders[nd] ? me.orders[nd].reduce(function (s, q) { return s + q; }, 0) : 0) + '개 입고 예정', x + 80, y + h - 128, wd - 120, 15, false);
+    fitTxt(missionNow(), x + 80, y + h - 100, wd - 120, 14, false, COL.sub);
+    var wkEnd = w.weekEnd();
     button('발주서 보기', x + 24, y + h - 64, 220, 46, openOrder, { size: 17 });
-    button((nd + 1) + '일째 시작', x + wd - 284, y + h - 64, 260, 46, nextDay, { fill: COL.green, color: '#FFFDF8', size: 18 });
+    button(wkEnd ? (w.week() + 1) + '주차 결산 보기' : (nd + 1) + '일째 시작', x + wd - 284, y + h - 64, 260, 46, afterDay, { fill: COL.green, color: '#FFFDF8', size: 18 });
   }
 
-  // ---------- 결과 ----------
-  function worstSku() {
-    var me = S.world.me, best = 0, bi = -1;
-    P.forEach(function (p, i) {
-      var s = 0; me.track.forEach(function (t) { var r = t.inv[i]; if (r[0] > r[2] && r[1] === 0) s += r[0] - r[2] + 1; });
-      if (s > best) { best = s; bi = i; }
-    });
-    if (bi < 0) { var mx = -1; P.forEach(function (p, i) { var so = 0; me.track.forEach(function (t) { if (t.inv[i][1] === 0) so++; }); if (so > mx) { mx = so; bi = i; } }); }
-    return bi;
+  // ---------- 주간 결산: 여기서만 길 건너와 견줌(부드럽게) ----------
+  function softGap(gap) {
+    var a = Math.abs(gap);
+    if (a < 20000) return '두 가게가 거의 비슷하게 남겼어요';
+    if (gap > 0) return a > 300000 ? '우리 가게가 ' + man(a).slice(1) + ' 넉넉히 더 남겼어요' : '우리 가게가 ' + man(a).slice(1) + ' 조금 더 남겼어요';
+    return a > 300000 ? '이번 주는 길 건너가 ' + man(a).slice(1) + ' 더 남겼어요' : '이번 주는 길 건너가 ' + man(a).slice(1) + ' 조금 더 남겼어요';
   }
+  function weekCompare(wk) {
+    var w = S.world, a = w.me.weekSum(wk), b = w.ai.weekSum(wk);
+    return {
+      a: a, b: b, head: softGap(a.profit - b.profit),
+      rows: [['순이익', man(a.profit), man(b.profit)], ['매출', won(a.sales), won(b.sales)], ['결품률', pct(a.so), pct(b.so)], ['폐기', won(a.waste), won(b.waste)], ['떠난 손님', a.lost + '명', b.lost + '명']]
+    };
+  }
+  function weekWhy(wk) {   // 길 건너와 가장 크게 갈린 곳
+    var w = S.world, A = 0, B = 0, parts = {};
+    function add(store, sign) {
+      for (var d = wk * 7; d < wk * 7 + 7; d++) {
+        var s = store.stats[d]; if (!s) continue;
+        parts['판매 이익'] = (parts['판매 이익'] || 0) + sign * (s.sales - s.cogs);
+        parts['폐기'] = (parts['폐기'] || 0) - sign * s.waste;
+        parts['장부 손실'] = (parts['장부 손실'] || 0) - sign * (s.shrink + s.missBilled);
+        parts['인건비·사용료'] = (parts['인건비·사용료'] || 0) - sign * (s.labor + s.fees + (s.intel || 0));
+      }
+    }
+    add(w.me, 1); add(w.ai, -1);
+    var list = Object.keys(parts).map(function (k) { return [k, parts[k]]; }).sort(function (x, y) { return x[1] - y[1]; });
+    var lo = list[0], hi = list[list.length - 1], out = [];
+    if (hi[1] > 10000) out.push(hi[0] + '에서 ' + man(hi[1]).slice(1) + ' 더 남김');
+    if (lo[1] < -10000) out.push(lo[0] + '에서 ' + man(-lo[1]).slice(1) + ' 덜 남김');
+    return out.join(' · ');
+  }
+  function takeReward(key) {
+    var w = S.world, wk = w.week();
+    w.rewardTaken = w.rewardTaken || {};
+    if (w.rewardTaken[wk]) return;
+    w.me.takeReward(key); w.rewardTaken[wk] = key;
+    pullEvents(); saveGame();
+  }
+  function rewardRemaining(k) { return SD.REWARDS[k]; }
+  function nextWeekInfo(wk) {
+    var w = S.world, n = wk + 1, m = w.mission(n), ps = w.promosOf(n);
+    return { mission: m.text, promos: ps.map(function (x) { return { name: P[x.i].name, type: x.type, lift: promoLift(x), why: x.why[0] || '보통 반응' }; }), rule: WEEK_HINT[n] ? WEEK_HINT[n].split('. ')[0] + '.' : null };
+  }
+  function finishFromWeek() { S.scene = 'result'; finishGame(); clearSave(); }
+  function drawWeek() {
+    var w = S.world, wk = w.week(), me = w.me;
+    var wd = 1180, h = 820, x = W / 2 - wd / 2, y = H / 2 - h / 2;
+    card(x, y, wd, h);
+    txt((wk + 1) + '주차 결산', x + 32, y + 52, 30, true);
+    txt((wk * 7 + 1) + '~' + (wk * 7 + 7) + '일째 · ' + SD.AREAS[w.area].name + ' · 길 건너 ' + AI_NAMES[w.aiLevel], x + 210, y + 50, 15, false, COL.sub);
+    // 왼쪽: 이번 주 숫자(나 vs 길 건너)
+    var cmp = weekCompare(wk), lx = x + 32, lw = 520;
+    rr(lx - 8, y + 78, lw + 16, 56, 10, cmp.a.profit >= cmp.b.profit ? COL.greenSoft : COL.orangeSoft);
+    fitTxt(cmp.head, lx + 6, y + 114, lw - 12, 21, true, cmp.a.profit >= cmp.b.profit ? COL.green : COL.orange);
+    txt('우리', lx + 360, y + 166, 15, true, COL.green, 'right');
+    txt('길 건너', lx + lw, y + 166, 15, true, COL.orange, 'right');
+    cmp.rows.forEach(function (r, k) {
+      var ry = y + 200 + k * 34;
+      ctx.fillStyle = COL.line; ctx.fillRect(lx, ry - 24, lw, 1);
+      txt(r[0], lx, ry, 15, false, COL.sub);
+      txt(r[1], lx + 360, ry, 17, true, COL.ink, 'right');
+      txt(r[2], lx + lw, ry, 17, true, COL.ink, 'right');
+    });
+    var why = weekWhy(wk);
+    if (why) fitTxt('크게 갈린 곳: ' + why, lx, y + 372, lw, 14, false, COL.sub);
+    // 미션 결과
+    var ml = w.missionLog[wk] || {}, mine = ml.p || {}, mm = w.mission(wk);
+    rr(lx - 8, y + 394, lw + 16, 74, 10, mine.ok ? COL.greenSoft : '#F1EDE7');
+    txt('본사 미션 · ' + mm.text, lx + 6, y + 422, 15, true);
+    var mv = missionShort({ m: mm, v: mine.v || 0, ok: mine.ok });
+    txt(mine.ok ? '달성했어요 · 장려금 ' + won(C.MISSION_BONUS) + '원' : '이번 주는 못 했어요 · 결과 ' + mv.vs, lx + 6, y + 452, 16, true, mine.ok ? COL.green : COL.ink);
+    if (ml.a) txt('길 건너는 ' + (ml.a.ok ? '달성' : '못 함'), lx + lw, y + 452, 13, false, COL.sub, 'right');
+    // 단골
+    var fy = y + 500, cx = lx;
+    txt('단골', cx, fy, 15, true); cx += 46;
+    myFans().forEach(function (f) {
+      var s = f.here ? f.name + ' ' + hearts(f.hearts) : f.name + ' 길 건너로';
+      var wd2 = tw(s, 13, true) + 14;
+      if (cx + wd2 > lx + lw) return;
+      rr(cx, fy - 17, wd2, 24, 7, f.here ? COL.panel : COL.redSoft, f.here ? COL.line : COL.red, 1.2);
+      txt(s, cx + 7, fy, 13, true, f.here ? COL.ink : COL.red);
+      cx += wd2 + 6;
+    });
+    // 오른쪽 위: 보상 고르기
+    var rx = x + 600, rw = wd - 632, taken = (w.rewardTaken || {})[wk];
+    txt('이번 주 보상 · 하나 골라요', rx, y + 100, 18, true);
+    me.rewardOptions(wk).forEach(function (k, j) {
+      var ry = y + 116 + j * 78, R = SD.REWARDS[k], on = taken === k;
+      rr(rx, ry, rw, 68, 10, on ? COL.greenSoft : COL.panel, on ? COL.green : COL.line, 2);
+      txt(R.name, rx + 16, ry + 28, 17, true, on ? COL.green : COL.ink);
+      txt(R.desc, rx + 16, ry + 52, 14, false, COL.sub);
+      if (!taken) button('고르기', rx + rw - 106, ry + 15, 90, 38, function () { takeReward(k); }, { size: 15, fill: COL.yellowSoft });
+      else if (on) txt('골랐어요', rx + rw - 16, ry + 40, 15, true, COL.green, 'right');
+    });
+    // 오른쪽 아래: 다음 주 미리 보기
+    var nw = nextWeekInfo(wk), ny = y + 372;
+    rr(rx - 8, ny, rw + 16, 300, 10, '#F1EDE7');
+    txt((wk + 2) + '주차 미리 보기', rx + 6, ny + 30, 17, true);
+    fitTxt('본사 미션: ' + nw.mission, rx + 6, ny + 58, rw - 12, 15, false);
+    if (nw.rule) fitTxt('새 규칙: ' + nw.rule, rx + 6, ny + 84, rw - 12, 14, false, COL.sub, 'left', 12);
+    txt('본사 행사(지금 공지)', rx + 6, ny + 116, 15, true);
+    if (!nw.promos.length) txt('다음 주 행사는 없어요.', rx + 6, ny + 142, 14, false, COL.sub);
+    nw.promos.forEach(function (pr, k) {
+      var py = ny + 144 + k * 30;
+      tag(rx + 6, py - 13, 0.9);
+      fitTxt(pr.name, rx + 30, py, 170, 14, true);
+      txt(pr.type, rx + 210, py, 14, true);
+      txt(pr.lift, rx + 262, py, 14, true, COL.ink);
+      fitTxt(pr.why, rx + 310, py, rw - 316, 13, false, COL.sub, 'left', 11);
+    });
+    button('여기서 마치기', x + 32, y + h - 72, 220, 50, finishFromWeek, { size: 17 });
+    button((wk + 2) + '주차 시작', x + wd - 312, y + h - 72, 280, 50, function () { nextDay(); },
+      { fill: COL.green, color: '#FFFDF8', size: 19, disabled: !taken });
+    if (!taken) txt('보상을 고르면 다음 주로 가요', x + wd - 330, y + h - 40, 14, false, COL.sub, 'right');
+  }
+
+  // ---------- 마치기: 몇 주를 했든 그때까지 결과 ----------
   function finishGame() {
-    var w = S.world, me = w.me, ai = w.ai;
-    var r = { me: me.totalProfit(), ai: ai.totalProfit() };
-    var sku = worstSku(), p = P[sku];
-    var hrs = 0, maxL = 0, foundEv = null;
-    me.track.forEach(function (t) { var x = t.inv[sku]; if (x[0] > x[2] && x[1] === 0) { hrs += 0.5; maxL = Math.max(maxL, x[0]); } });
-    me.events.forEach(function (e) { if (e.type === 'found' && e.sku === sku && !foundEv) foundEv = e; });
+    var w = S.world, me = w.me, ai = w.ai, weeks = w.week() + 1;
+    var r = { me: me.totalProfit(), ai: ai.totalProfit(), weeks: weeks };
     var lines = [];
-    lines.push(p.name + ': 장부엔 ' + maxL + '개, 매대는 빈 채로 ' + hrs + '시간. ' + (foundEv ? (foundEv.day + 1) + '일째 ' + SD.fmtTime(foundEv.t) + ' 실사로 찾았어요.' : '끝까지 못 찾았어요. 그동안 추천 발주가 거의 안 나왔어요.'));
     var soMe = soRate(me), soAi = soRate(ai);
     var catSO = {}; me.stats.forEach(function (s) { if (s.catSO) for (var k in s.catSO) catSO[k] = (catSO[k] || 0) + s.catSO[k]; });
     var topCat = Object.keys(catSO).sort(function (a, b) { return catSO[b] - catSO[a]; })[0];
-    lines.push('결품률 나 ' + pct(soMe) + ' · AI ' + pct(soAi) + '. 가장 많이 빈 곳은 ' + (topCat ? catName(topCat) : '없음') + '.');
+    lines.push('결품률 우리 ' + pct(soMe) + ' · 길 건너 ' + pct(soAi) + '. 가장 많이 빈 곳은 ' + (topCat ? catName(topCat) : '없음') + '이에요.');
     var leaks = [
       ['폐기', sumStat(me, 'waste'), '유통기한이 지나 버린 상품'],
       ['안 온 물건 값', sumStat(me, 'missBilled'), '검수를 안 한 날 청구서대로 낸 돈'],
       ['분실', sumStat(me, 'shrink'), '어느새 사라진 상품']
     ].sort(function (a, b) { return b[1] - a[1]; });
     lines.push('가장 많이 샌 돈: ' + leaks[0][0] + ' ' + won(leaks[0][1]) + '원(' + leaks[0][2] + ').');
+    var mOk = 0; for (var k = 0; k < weeks; k++) if (w.missionLog[k] && w.missionLog[k].p.ok) mOk++;
+    lines.push('본사 미션 ' + weeks + '번 중 ' + mOk + '번 달성 · 실사로 찾은 장부 어긋남 ' + sumStat(me, 'found') + '건 · 단골 실망 ' + sumStat(me, 'fanMiss') + '번.');
     var field;
-    if (hrs >= 6 && !foundEv) field = '현장에서는 장부엔 있는데 매대가 빈 품목을 따로 뽑아 실사부터 합니다. 자동 발주는 장부를 믿기 때문이에요.';
+    if (sumStat(me, 'promoSO') > 150) field = '현장에서는 본사 행사 공지를 보면 그 주 첫 발주부터 행사 상품을 늘립니다. 행사 상품이 비면 손님이 더 실망해요.';
     else if (leaks[0][0] === '안 온 물건 값') field = '현장에서는 입고 때 수량을 확인하고, 안 온 건 그 자리에서 청구에서 뺍니다.';
     else if (leaks[0][0] === '폐기') field = '현장에서는 유통기한이 다가오는 상품을 저녁에 할인해 팔고, 진열할 때 오래된 걸 앞으로 둡니다.';
+    else if (leaks[0][0] === '분실') field = '현장에서는 장부엔 있는데 매대가 빈 품목을 따로 뽑아 실사부터 합니다. 자동 발주는 장부를 믿기 때문이에요.';
     else field = '현장에서는 비 예보가 나오면 전날 발주에 우산·컵라면을 미리 늘립니다. 오늘 비가 와도 오늘 발주는 내일 들어오니까요.';
-    var grid = w.weather.actual.map(function (k) { return { sun: '☀️', cloud: '☁️', rain: '🌧️', heat: '🔥', cold: '🥶' }[k]; }).join('');
-    var res = me.stats.map(function (s, d) { return me.profit(d) >= ai.profit(d) ? '🟩' : '🟧'; }).join('');
-    var found = sumStat(me, 'found');
-    var share = 'STORE DUEL ' + S.seed + ' · 주거지 · 경력 점장\n' + grid + '\n' + res + '\n결품률 ' + pct(soMe) + ' · 실사로 찾은 어긋남 ' + found + '건\n나 ' + man(r.me) + ' vs AI ' + man(r.ai) + (r.me > r.ai ? ' 승' : ' 패');
+    var wkLine = '';
+    for (k = 0; k < weeks; k++) wkLine += me.weekSum(k).profit >= ai.weekSum(k).profit ? '🟩' : '🟧';
+    var share = 'STORE DUEL ' + S.seed + ' · ' + SD.AREAS[w.area].name + ' · ' + AI_NAMES[w.aiLevel] + '\n' + weeks + '주 · ' + wkLine + '\n결품률 ' + pct(soMe) + ' · 미션 ' + mOk + '/' + weeks + '\n우리 ' + man(r.me) + ' · 길 건너 ' + man(r.ai);
     saveRecord(r);
-    S.resultCache = { r: r, sku: sku, lines: lines, field: field, share: share };
+    S.resultCache = { r: r, lines: lines, field: field, share: share };
   }
   function drawResult() {
     var w = S.world, R = S.resultCache; if (!R) { finishGame(); R = S.resultCache; }
     var x = 48, y = 28, wd = W - 96, h = H - 56;
     card(x, y, wd, h);
-    var winp = R.r.me > R.r.ai;
     draw(SPR.trophy(4), x + 32, y + 30);
-    txt(winp ? '이겼어요!' : '이번엔 AI가 더 남겼어요', x + 112, y + 70, 34, true, winp ? COL.green : COL.orange);
-    txt('5일 순이익', x + 112, y + 102, 15, false, COL.sub);
-    txt('나 ' + won(R.r.me) + '원', x + 32, y + 168, 26, true, COL.green);
-    txt('길 건너 AI ' + won(R.r.ai) + '원', x + 32, y + 206, 20, true, COL.orange);
-    // 공유
-    var sx = x + 32, sy = y + 250, sw2 = 440;
-    rr(sx, sy, sw2, 180, 10, '#F1EDE7');
-    var sl = R.share.split('\n');
-    txt(sl[0], sx + 16, sy + 30, 14, false, COL.sub);
-    w.weather.actual.forEach(function (k, d) {
-      draw(SPR.weather(k, 2), sx + 16 + d * 40, sy + 42);
-      var mine = w.me.profit(d) >= w.ai.profit(d);
-      rr(sx + 18 + d * 40, sy + 80, 28, 28, 5, mine ? COL.green : COL.orange);
-    });
-    txt('초록 = 내가 더 남긴 날', sx + 230, sy + 100, 12, false, COL.sub);
-    txt(sl[3], sx + 16, sy + 136, 16, false);
-    txt(sl[4], sx + 16, sy + 160, 17, true);
-    button(S.copied > S.realT ? '복사했어요' : '결과 복사', sx, sy + 196, 210, 44, copyShare, { size: 16 });
-    button('다시 하기', sx + 230, sy + 196, 210, 44, function () { startPlay(); }, { fill: COL.green, color: '#FFFDF8', size: 16 });
-    var rec = S.records[S.seed];
-    if (rec) txt('오늘 시드 ' + rec.plays + '판째 · 내 최고 ' + won(rec.best) + '원', sx, sy + 272, 13, false, COL.sub);
-    // 그래프
-    drawGraph(x + 520, y + 30, wd - 552, 380, R.sku);
+    txt(R.r.weeks + '주 운영을 마쳤어요', x + 112, y + 66, 32, true);
+    txt(softGap(R.r.me - R.r.ai).replace('이번 주는 ', ''), x + 112, y + 100, 17, false, COL.sub);
+    txt('우리 순이익 ' + won(R.r.me) + '원', x + 32, y + 168, 26, true, COL.green);
+    txt('길 건너 ' + won(R.r.ai) + '원', x + 32, y + 204, 20, true, COL.orange);
+    // 주별 표
+    var tx0 = x + 32, ty0 = y + 250;
+    txt('주', tx0, ty0, 14, false, COL.sub); txt('우리', tx0 + 200, ty0, 14, false, COL.green, 'right'); txt('길 건너', tx0 + 320, ty0, 14, false, COL.orange, 'right'); txt('미션', tx0 + 420, ty0, 14, false, COL.sub, 'right');
+    for (var k = 0; k < R.r.weeks && k < 10; k++) {
+      var ry = ty0 + 30 + k * 28, ml = w.missionLog[k];
+      txt((k + 1) + '주차', tx0, ry, 15, false);
+      txt(man(w.me.weekSum(k).profit), tx0 + 200, ry, 15, true, COL.ink, 'right');
+      txt(man(w.ai.weekSum(k).profit), tx0 + 320, ry, 15, true, COL.ink, 'right');
+      txt(ml ? (ml.p.ok ? '달성' : '−') : '', tx0 + 420, ry, 15, true, ml && ml.p.ok ? COL.green : COL.sub, 'right');
+    }
+    var sy = y + h - 130;
+    button(S.copied > S.realT ? '복사했어요' : '결과 복사', x + 32, sy, 210, 48, copyShare, { size: 16 });
+    button('처음으로', x + 262, sy, 210, 48, function () { S.scene = 'start'; }, { fill: COL.green, color: '#FFFDF8', size: 16 });
+    var rec = S.records[recKey()];
+    if (rec) txt('같은 조건 ' + rec.plays + '판째 · 최고 ' + won(rec.best) + '원', x + 32, sy + 76, 13, false, COL.sub);
     // 복기
-    var bx = x + 520, by = y + 432;
-    txt('복기', bx, by + 22, 19, true);
+    var bx = x + 560, by = y + 40, bw = wd - 600;
+    txt('복기', bx, by + 22, 20, true);
+    var cy = by + 62;
     R.lines.forEach(function (l, k) {
-      wrap(l, wd - 560, 15, false).forEach(function (s, j) { txt((j ? '   ' : (k + 1) + '. ') + s, bx, by + 56 + k * 54 + j * 22, 15, false); });
+      wrap((k + 1) + '. ' + l, bw, 16, false).forEach(function (s, j) { txt((j ? '    ' : '') + s, bx, cy, 16, false); cy += 26; });
+      cy += 10;
     });
-    rr(bx - 8, by + 222, wd - 536, 70, 9, COL.yellowSoft);
-    wrap(R.field, wd - 572, 15, true).forEach(function (s, j) { txt(s, bx + 8, by + 250 + j * 24, 15, true); });
-  }
-  function drawGraph(x, y, wd, h, sku) {
-    var me = S.world.me, p = P[sku];
-    rr(x, y, wd, h, 10, COL.panel, COL.line, 2);
-    txt('장부 vs 매대 · ' + p.name, x + 18, y + 30, 17, true);
-    var top = MOB ? 84 : 54, gx = x + 50, gy = y + top, gw = wd - 74, gh = h - top - 42;
-    var lgx = MOB ? x + 18 : x + wd - 420, ly = MOB ? y + 30 : y, ls = MOB ? 15 : 13;
-    rr(lgx, ly + 22, 14, 4, 2, COL.ink); txt('장부', lgx + 20, ly + 29, ls, false);
-    rr(lgx + 64, ly + 22, 14, 4, 2, COL.green); txt('매대', lgx + 84, ly + 29, ls, false);
-    rr(lgx + 130, ly + 18, 14, 12, 2, 'rgba(217,71,79,0.30)'); txt('장부엔 있는데 매대가 빈 시간', lgx + 150, ly + 29, ls, false, COL.red);
-    var tr = me.track, maxV = 4;
-    tr.forEach(function (t) { maxV = Math.max(maxV, t.inv[sku][0], t.inv[sku][1]); });
-    function X(t) { return gx + (t.day * C.DAY_MIN + (t.t - C.OPEN)) / (C.DAYS * C.DAY_MIN) * gw; }
-    function Y(v) { return gy + gh - v / maxV * gh; }
-    for (var d = 0; d <= C.DAYS; d++) {
-      var lx = gx + d / C.DAYS * gw;
-      ctx.fillStyle = COL.line; ctx.fillRect(lx, gy, 1, gh);
-      if (d < C.DAYS) txt((d + 1) + '일', lx + gw / C.DAYS / 2, gy + gh + 22, MOB ? 15 : 13, false, COL.sub, 'center');
-    }
-    txt(String(maxV), gx - 10, gy + 6, 12, false, COL.sub, 'right');
-    txt('0', gx - 10, gy + gh + 4, 12, false, COL.sub, 'right');
-    // 어긋난 구간
-    for (var k = 0; k < tr.length - 1; k++) {
-      var a = tr[k], b = tr[k + 1]; if (b.day !== a.day) continue;
-      var ia = a.inv[sku];
-      if (ia[0] > ia[2]) {
-        ctx.fillStyle = ia[1] === 0 ? 'rgba(217,71,79,0.30)' : 'rgba(217,71,79,0.10)';
-        ctx.fillRect(X(a), gy, X(b) - X(a) + 0.5, gh);
-      }
-    }
-    function line(idx, color, wdt) {
-      ctx.strokeStyle = color; ctx.lineWidth = wdt; ctx.beginPath();
-      var prev = null;
-      tr.forEach(function (t) {
-        var px = X(t), py = Y(t.inv[sku][idx]);
-        if (!prev || prev.day !== t.day) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-        prev = t;
-      });
-      ctx.stroke();
-    }
-    line(0, COL.ink, 3); line(1, COL.green, 3);
+    var fl = wrap(R.field, bw - 32, 16, true);
+    rr(bx - 8, cy, bw + 16, fl.length * 26 + 30, 9, COL.yellowSoft);
+    fl.forEach(function (s, j) { txt(s, bx + 8, cy + 30 + j * 26, 16, true); });
   }
   function copyShare() {
     var t = S.resultCache.share;
@@ -1205,64 +1436,81 @@ var GAME = (function () {
     S.copied = S.realT + 2;
   }
 
-  // ---------- 시작 화면 ----------
+  // ---------- 시작 화면: 상권·길 건너 AI 고르기, 이어 하기 ----------
+  function pickRow(x, y, wd, h, items, cur, onPick, size) {
+    var bw = (wd - (items.length - 1) * 10) / items.length;
+    items.forEach(function (it, k) {
+      var on = it[0] === cur;
+      button(it[1], x + k * (bw + 10), y, bw, h, function () { onPick(it[0]); },
+        { fill: on ? COL.ink : COL.panel, color: on ? '#FFFDF8' : COL.ink, stroke: on ? COL.ink : COL.line, size: size || 17, flat: true });
+    });
+  }
   function drawStart() {
     S.seed = S.seed || todaySeed();
-    var wth = SD.World.prototype && makeForecast();
-    var x = W / 2 - 520, y = 70, wd = 1040, h = 760;
+    var wth = makeForecast();
+    var x = W / 2 - 560, y = 50, wd = 1120, h = 800;
     card(x, y, wd, h);
-    rr(x + 40, y + 40, 260, 64, 12, COL.ink);
-    txt('STORE DUEL', x + 62, y + 84, 32, true, '#FFFDF8');
-    txt('편의점 점장 5일', x + 320, y + 82, 26, true);
-    txt('오늘의 매장 · ' + S.seed + ' · 주거지 상권', x + 40, y + 150, 17, false, COL.sub);
-    // 5일 예보
-    txt('5일 예보', x + 40, y + 196, 17, true);
-    wth.forEach(function (k, d) {
-      var cx = x + 40 + d * 118;
-      rr(cx, y + 212, 106, 112, 10, COL.panel, COL.line, 2);
-      txt((d + 1) + '일 · ' + DOW[(S.startDow + d) % 7], cx + 53, y + 238, 14, false, COL.sub, 'center');
-      draw(SPR.weather(k, 3), cx + 29, y + 248);
-      txt(WNAME[k], cx + 53, y + 314, 15, true, COL.ink, 'center');
+    rr(x + 40, y + 36, 250, 60, 12, COL.ink);
+    txt('STORE DUEL', x + 165, y + 77, 30, true, '#FFFDF8', 'center');
+    txt('편의점 점장', x + 312, y + 76, 26, true);
+    txt('오늘의 매장 · ' + S.seed, x + 40, y + 132, 16, false, COL.sub);
+    // 상권
+    txt('어디에 열까요', x + 40, y + 180, 18, true);
+    pickRow(x + 40, y + 196, 500, 50, AREA_KEYS.map(function (k) { return [k, SD.AREAS[k].name]; }), S.area, function (k) { S.area = k; });
+    fitTxt(SD.AREAS[S.area].desc, x + 40, y + 274, 500, 15, false, COL.sub);
+    // 길 건너 AI
+    txt('길 건너 점장', x + 40, y + 326, 18, true);
+    pickRow(x + 40, y + 342, 500, 50, [[1, '신입'], [2, '경력'], [3, '본사 AI']], S.aiLevel, function (k) { S.aiLevel = k; });
+    txt(AI_NAMES[S.aiLevel] + ' · ' + AI_DESC[S.aiLevel], x + 40, y + 420, 15, false, COL.sub);
+    // 첫 주 예보
+    txt('첫 주 예보', x + 40, y + 474, 17, true);
+    txt('가끔 빗나가요', x + 140, y + 474, 14, false, COL.sub);
+    wth.slice(0, 7).forEach(function (k, d) {
+      var cx = x + 40 + d * 72;
+      rr(cx, y + 490, 64, 92, 10, COL.panel, COL.line, 2);
+      txt(DOW[(S.startDow + d) % 7], cx + 32, y + 512, 14, false, COL.sub, 'center');
+      draw(SPR.weather(k, 2), cx + 16, y + 520);
+      txt(WNAME[k], cx + 32, y + 572, 13, true, COL.ink, 'center');
     });
-    txt('예보는 가끔 빗나가요.', x + 40, y + 348, 13, false, COL.sub);
-    // 하는 법
-    txt('하는 법', x + 40, y + 400, 17, true);
+    // 오른쪽: 하는 법·한 판 흐름
+    var ax = x + 600, aw = wd - 640;
+    txt('하는 법', ax, y + 180, 18, true);
     var how = [
       '직원을 끌어다 계산·진열·휴식에 놓아요. 일하면 기력이 줄어요.',
-      '오전 10시까지 발주서를 고치면 다음 날 아침에 들어와요. 추천 수량은 날씨를 몰라요.',
-      '입고 차·유통기한 알림이 뜨면 검수를 보내거나 마감 할인을 정해요. 빈 매대를 누르면 실사해요.'
+      '오전 10시까지 발주서를 고치면 다음 날 아침에 들어와요. 추천은 날씨·행사를 몰라요.',
+      '입고·유통기한 알림이 뜨면 검수나 마감 할인을 정해요. 빈 매대를 누르면 실사해요.',
+      '손님 혼잣말과 위 줄 상태값에 힌트가 있어요.'
     ];
     how.forEach(function (s, k) {
-      rr(x + 40, y + 418 + k * 52, 34, 34, 8, COL.greenSoft, COL.green, 2);
-      txt(String(k + 1), x + 57, y + 442 + k * 52, 17, true, COL.green, 'center');
-      txt(s, x + 90, y + 441 + k * 52, 16, false);
+      var ly = y + 200 + k * 58;
+      rr(ax, ly, 30, 30, 8, COL.greenSoft, COL.green, 2);
+      txt(String(k + 1), ax + 15, ly + 21, 16, true, COL.green, 'center');
+      wrap(s, aw - 44, 15, false).slice(0, 2).forEach(function (l, j) { txt(l, ax + 44, ly + 19 + j * 21, 15, false); });
     });
-    // 상대
-    var ax = x + 660;
-    rr(ax, y + 196, 340, 160, 12, COL.orangeSoft, COL.orange, 2);
-    draw(SPR.bot(2, Math.floor(S.realT * 2) % 2, 4), ax + 20, y + 216);
-    txt('길 건너 AI 점장', ax + 104, y + 236, 18, true, COL.orange);
-    txt('경력 점장 · Lv2', ax + 104, y + 262, 15, true);
-    txt('같은 날씨, 같은 손님, 같은 돈.', ax + 104, y + 292, 14, false, COL.sub);
-    txt('5일 순이익으로 겨뤄요. 화면엔 숫자로만.', ax + 104, y + 316, 14, false, COL.sub);
-    // 내 가게
-    rr(ax, y + 370, 340, 70, 12, COL.greenSoft, COL.green, 2);
-    ctx.save(); ctx.beginPath(); ctx.rect(ax + 16, y + 380, 48, 52); ctx.clip(); draw(SPR.char('mgr', 0, 0, 3), ax + 16, y + 378); ctx.restore();
-    txt('내 가게 · 점장 + 알바 1명', ax + 76, y + 404, 16, true, COL.green);
-    txt('하루 90초 · 일시정지와 2배속', ax + 76, y + 428, 13, false, COL.sub);
-    var rec = S.records[S.seed];
-    txt(rec ? '오늘 기록: ' + rec.plays + '판 · 최고 ' + won(rec.best) + '원' : '오늘 첫 판이에요.', x + 40, y + h - 46, 15, false, COL.sub);
-    button('시작', x + wd - 300, y + h - 96, 260, 60, startPlay, { fill: COL.green, color: '#FFFDF8', size: 22 });
+    rr(ax, y + 444, aw, 138, 12, '#F1EDE7');
+    txt('한 주 = 7일 · 하루 1분', ax + 18, y + 474, 16, true);
+    ['1주 계산·진열·발주 → 2주 장부·실사·본사 행사', '→ 3주 창고 넘침·날씨 조금 더 → 4주 길 건너 행사', '주마다 결산·미션·보상. 4주 뒤에도 원하면 계속해요.'].forEach(function (s, k) {
+      txt(s, ax + 18, y + 504 + k * 26, 14, false, k === 2 ? COL.sub : COL.ink);
+    });
+    // 아래: 시작·이어 하기
+    var sv = savedInfo();
+    var rec = S.records[recKey()];
+    txt(rec ? '같은 조건 기록: ' + rec.plays + '판 · 최고 ' + won(rec.best) + '원' : '이 조건으로는 첫 판이에요.', x + 40, y + h - 46, 15, false, COL.sub);
+    if (sv) {
+      button('이어 하기 · ' + SD.AREAS[sv.area].name + ' ' + (sv.day + 2) + '일째부터', x + wd - 600, y + h - 100, 290, 62, continueGame, { size: 17 });
+    }
+    button('새로 시작', x + wd - 290, y + h - 100, 250, 62, startPlay, { fill: COL.green, color: '#FFFDF8', size: 22 });
   }
   function makeForecast() {
     if (!S.fc || S.fc.seed !== S.seed) {
       var dt = new Date(S.seed + 'T00:00:00');
       S.startDow = isNaN(dt.getDay()) ? 1 : dt.getDay();
       var tmp = new SD.World(S.seed, { startDow: S.startDow });
-      S.fc = { seed: S.seed, list: tmp.weather.forecast.slice() };
+      S.fc = { seed: S.seed, list: tmp.weather.forecast.slice(0, 7) };
     }
     return S.fc.list;
   }
+
 
 
   // =====================================================================
@@ -1283,6 +1531,7 @@ var GAME = (function () {
     if (S.drag && S.drag.moved) drawDragGhost();
     if (S.scene === 'order') { S.hits = []; dim(); mOrder(); }
     else if (S.scene === 'dayEnd') { S.hits = []; dim(); mDayEnd(); }
+    else if (S.scene === 'week') { S.hits = []; dim(); mWeek(); }
     else if (S.scene === 'result') { S.hits = []; dim(); mResult(); }
     else if (S.speed === 0) mPaused();
   }
@@ -1302,31 +1551,34 @@ var GAME = (function () {
     txt('돌리는 동안 게임 시간은 멈춰 있어요.', cx, 522, 18, false, COL.sub, 'center');
   }
   function mTop() {
-    var w = S.world, y = 6, h = 48, today = w.weather.actual[w.day];
-    card(8, y, 178, h);
-    txt((w.day + 1) + '일째 · ' + wday(w.day), 20, y + 31, 16, true);
-    txt(SD.fmtTime(w.t), 174, y + 32, 22, true, COL.ink, 'right');
-    card(192, y, 104, h);
-    draw(SPR.weather(today, 2), 200, y + 8);
-    txt(WNAME[today], 240, y + 31, 16, true);
+    var w = S.world, y = 6, h = 48, sp = statusParts();
+    card(8, y, 142, h);
+    txt((w.week() + 1) + '주 ' + (w.day % 7 + 1) + '일 · ' + wday(w.day), 18, y + 20, 14, false, COL.sub);
+    txt(SD.fmtTime(w.t), 18, y + 42, 20, true, w.t >= w.me.closeT() ? COL.sub : COL.ink);
+    card(156, y, 92, h);
+    draw(SPR.weather(sp.weather, 2), 162, y + 8);
+    txt(WNAME[sp.weather], 198, y + 22, 15, true);
+    fitTxt('내일 ' + WNAME[sp.tomorrow], 198, y + 41, 46, 14, false, COL.sub, 'left', 10);
+    card(254, y, 96, h);
+    tag(262, y + 9, 0.9);
+    txt('행사', 282, y + 21, 14, false, COL.sub);
+    txt(sp.promo, 262, y + 42, 15, true);
+    hit(254, y, 96, h, function () { S.promoOnly = true; openOrder(); });
+    card(356, y, 190, h, sp.mission.done ? COL.greenSoft : COL.panel);
+    fitTxt('미션 · ' + sp.mission.name, 366, y + 20, 172, 14, false, COL.sub);
+    fitTxt(sp.mission.vs + (sp.mission.done ? ' 달성' : sp.mission.fail ? ' 넘음' : ''), 366, y + 42, 172, 16, true, sp.mission.color);
+    card(552, y, 104, h, sp.storageBad ? COL.redSoft : COL.panel);
+    txt('창고 여유', 562, y + 20, 14, false, COL.sub);
+    txt(sp.storage, 562, y + 42, 16, true, sp.storageBad ? COL.red : COL.ink);
     [['❚❚', 0], ['1x', 1], ['2x', 2]].forEach(function (b, k) {
       var on = S.speed === b[1];
-      button(b[0], 302 + k * 58, y, 52, h, function () { setSpeed(b[1]); },
-        { fill: on ? COL.green : COL.panel, color: on ? '#FFFDF8' : COL.ink, size: b[1] === 0 ? 16 : 18 });
+      button(b[0], 662 + k * 54, y, 50, h, function () { setSpeed(b[1]); },
+        { fill: on ? COL.green : COL.panel, color: on ? '#FFFDF8' : COL.ink, size: b[1] === 0 ? 15 : 17 });
     });
-    var ox = 478, ow = 196;
-    card(ox, y, ow, h);
-    var arr = w.me.orderDay(), left = w.t < C.CUTOFF ? C.CUTOFF - w.t : null;
-    var red = left != null && left < 60;
-    fitTxt(arr == null ? '남은 발주 없음' : left != null ? '발주 마감 ' + fmtDur(left) : '오늘 발주는 마감', ox + 12, y + 26, ow - 24, 16, true, red ? COL.red : COL.ink);
-    var frac = left != null ? 1 - left / (C.CUTOFF - C.OPEN) : 1;
-    rr(ox + 12, y + 34, ow - 24, 7, 3.5, '#ECE7E0');
-    rr(ox + 12, y + 34, Math.max(8, (ow - 24) * frac), 7, 3.5, red ? COL.red : COL.fixture);
     var cash = C.START_CASH + w.me.totalProfit();
-    rr(680, y, 272, h, 12, COL.yellowSoft, COL.ink, 2.5);
-    draw(SPR.coin(2), 692, y + 12);
-    txt('현금', 728, y + 30, 16, false, COL.sub);
-    txt('₩' + won(cash), 940, y + 33, 22, true, COL.ink, 'right');
+    rr(826, y, 126, h, 12, COL.yellowSoft, COL.ink, 2.5);
+    txt('현금', 836, y + 20, 14, false, COL.sub);
+    fitTxt('₩' + won(cash), 942, y + 42, 112, 18, true, COL.ink, 'right', 14);
   }
   function mStore() {
     var k = MK, dx = MSX - (OX - 6) * k, dy = MSY - (OY - 14) * k;
@@ -1340,8 +1592,8 @@ var GAME = (function () {
       var bw = 300, bx = MSX + 280 - bw / 2, by = MSY + 96;
       card(bx, by, bw, 96);
       draw(SPR.weather(S.banner.kind, 3), bx + 18, by + 24);
-      txt(S.banner.text, bx + 84, by + 46, 26, true);
-      txt('날씨 ' + S.banner.sub, bx + 84, by + 76, 17, false, COL.sub);
+      txt(S.banner.text, bx + 84, by + 46, 24, true);
+      txt(S.banner.sub, bx + 84, by + 76, 16, false, COL.sub);
       ctx.globalAlpha = 1;
     }
   }
@@ -1351,16 +1603,20 @@ var GAME = (function () {
     txt('일시정지 · 1x를 누르면 계속', x + 140, y + 27, 16, true, '#FFFDF8', 'center');
   }
   function mHint() {
-    var w = S.world, x = 8, y = 350, wd = 562, h = 46;
+    var x = 8, y = 350, wd = 562, h = 46;
     var al = alertInfo();
     if (al) { drawAlert(al, x, y - 2, wd, h + 4, 16, al.btns.length > 1 ? 136 : 150, 42); return; }
+    var hl = hintLine();
     card(x, y, wd, h);
-    var today = w.weather.actual[w.day];
-    draw(SPR.weather(today, 2), x + 8, y + 7);
-    var line = S.hint || WTIP[today], size = 16, ls = wrap(line, wd - 60, size, false);
-    while (ls.length > 2 && size > 14) { size--; ls = wrap(line, wd - 60, size, false); }
-    if (ls.length === 1) txt(ls[0], x + 48, y + 29, size, false);
-    else { txt(ls[0], x + 48, y + 20, size, false); fitTxt(ls.slice(1).join(' '), x + 48, y + 39, wd - 60, size, false, COL.ink, 'left', size); }
+    if (hl.talk) {
+      rr(x + 10, y + 11, 30, 24, 8, COL.panel, hl.bad ? COL.red : COL.ink, 1.5);
+      txt('…', x + 25, y + 27, 15, true, hl.bad ? COL.red : COL.ink, 'center');
+    } else draw(SPR.weather(hl.icon, 2), x + 8, y + 7);
+    var line = hl.text, size = 16, ls = wrap(line, wd - 60, size, hl.talk);
+    while (ls.length > 2 && size > 14) { size--; ls = wrap(line, wd - 60, size, hl.talk); }
+    var col = hl.talk && hl.bad ? COL.red : COL.ink;
+    if (ls.length === 1) txt(ls[0], x + 48, y + 29, size, hl.talk, col);
+    else { txt(ls[0], x + 48, y + 20, size, hl.talk, col); fitTxt(ls.slice(1).join(' '), x + 48, y + 39, wd - 60, size, hl.talk, col, 'left', size); }
   }
   function mTicker() {
     var y = 402;
@@ -1368,11 +1624,10 @@ var GAME = (function () {
     ctx.fillStyle = COL.ink; ctx.fillRect(-offX / scale - 2, y, CW / scale + 4, 2.5);
     var it = S.tick;
     if (!it) return;
-    var red = /found|caught|complaint|cross/.test(it.type);
     txt(SD.fmtTime(it.t), 12, y + 27, 16, true, COL.sub);
-    fitTxt(it.text, 72, y + 27, W - 84, 16, it.big, red ? COL.red : COL.ink);
+    fitTxt(it.text, 72, y + 27, W - 84, 16, it.big, tickRed(it) ? COL.red : COL.ink);
   }
-  var MTABS = [['staff', '직원'], ['score', '성적'], ['order', '발주'], ['invest', '투자']];
+  var MTABS = [['staff', '직원'], ['week', '이번 주'], ['order', '발주'], ['invest', '투자']];
   function mPanel() {
     var x = MRX, y = 60, wd = MRW, h = 336;
     if (S.sel || (S.drag && S.drag.moved)) S.tab = 'staff';
@@ -1382,11 +1637,12 @@ var GAME = (function () {
       var on = S.tab === t[0], bx = x + 8 + k * (tbw + 6);
       button(t[1], bx, y + 8, tbw, 46, function () { S.tab = t[0]; },
         { fill: on ? COL.ink : COL.panel, color: on ? '#FFFDF8' : COL.ink, stroke: on ? COL.ink : COL.line, size: 17, flat: true });
-      if (t[0] === 'order' && left != null && left < 60 && w.me.orderDay() != null) { ctx.fillStyle = COL.red; ctx.beginPath(); ctx.arc(bx + tbw - 10, y + 18, 6, 0, Math.PI * 2); ctx.fill(); }
+      if (t[0] === 'order' && left != null && left < 60) { ctx.fillStyle = COL.red; ctx.beginPath(); ctx.arc(bx + tbw - 10, y + 18, 6, 0, Math.PI * 2); ctx.fill(); }
+      if (t[0] === 'invest' && w.me.build) { ctx.fillStyle = COL.green; ctx.beginPath(); ctx.arc(bx + tbw - 10, y + 18, 6, 0, Math.PI * 2); ctx.fill(); }
     });
     var cy = y + 62;
     if (S.tab === 'staff') mStaff(x, cy, wd, y + h - cy);
-    else if (S.tab === 'score') mScore(x, cy, wd, y + h - cy);
+    else if (S.tab === 'week') mWeekTab(x, cy, wd, y + h - cy);
     else if (S.tab === 'order') mOrderCard(x, cy, wd, y + h - cy);
     else mInvest(x, cy, wd, y + h - cy);
   }
@@ -1419,105 +1675,117 @@ var GAME = (function () {
     if (S.sel) {
       rr(x + 12, by, wd - 24, 50, 10, COL.greenSoft);
       txt('일할 칸을 누르세요', x + wd / 2, by + 32, 17, true, COL.green, 'center');
-    } else button('단기 알바 부르기 · 41,280원', x + 12, by, wd - 24, 50, function () {
+    } else button('단기 알바 부르기 · ' + won(C.TEMP_FEE || 41280) + '원', x + 12, by, wd - 24, 50, function () {
       var s = me.hireTemp();
       if (s) { S.sel = s; say('단기 알바가 왔어요. 일할 칸을 눌러 주세요.', 'info'); }
     }, { fill: COL.yellowSoft, size: 17, disabled: temps >= C.TEMP_MAX || S.scene !== 'play' });
   }
-  function mScore(x, y, wd, h) {
-    var w = S.world, me = w.me, ai = w.ai, d = w.day;
-    var c1 = x + wd - 132, c2 = x + wd - 16;
-    txt('오늘 성적', x + 16, y + 20, 18, true);
-    txt('나', c1, y + 20, 17, true, COL.green, 'right');
-    txt('AI', c2, y + 20, 17, true, COL.orange, 'right');
-    var a = me.stats[d], b = ai.stats[d];
-    var rows = [
-      ['매출', won(a.sales), won(b.sales)],
-      ['결품', a.stockouts + '건 ' + pct(soRate(me, d)), b.stockouts + '건 ' + pct(soRate(ai, d))],
-      ['폐기', won(a.waste), won(b.waste)],
-      ['떠난 손님', a.lost + '명', b.lost + '명'],
-      ['넘어온 손님', a.crossIn + '명', b.crossIn + '명']
-    ];
+  function mWeekTab(x, y, wd, h) {
+    var w = S.world, me = w.me, wk = w.week();
+    txt('이번 주 · ' + (wk + 1) + '주차', x + 16, y + 20, 17, true);
+    txt((w.day % 7 + 1) + '/7일', x + wd - 16, y + 20, 15, false, COL.sub, 'right');
+    var rows = weekRows(me, wk, w.day);
     rows.forEach(function (r, k) {
-      var ry = y + 52 + k * 32;
-      ctx.fillStyle = COL.line; ctx.fillRect(x + 14, ry - 22, wd - 28, 1);
-      txt(r[0], x + 16, ry, 16, false, COL.sub);
-      txt(r[1], c1, ry, 17, true, COL.ink, 'right');
-      txt(r[2], c2, ry, 17, true, COL.ink, 'right');
+      var col = k % 2, row = Math.floor(k / 2), rx = x + 16 + col * ((wd - 32) / 2 + 6), ry = y + 48 + row * 25, cw = (wd - 32) / 2 - 6;
+      txt(r[0], rx, ry, 14, false, COL.sub);
+      txt(r[1], rx + cw, ry, 16, true, COL.ink, 'right');
     });
-    var pm = me.totalProfit(), pa = ai.totalProfit(), gap = pm - pa, by = y + h - 70;
-    rr(x + 12, by, wd - 24, 62, 10, gap >= 0 ? COL.greenSoft : COL.orangeSoft);
-    fitTxt('순이익 누계 · 나 ' + man(pm) + ' · AI ' + man(pa), x + 24, by + 23, wd - 48, 15, false, COL.sub);
-    fitTxt(Math.abs(gap) < 1 ? '아직 똑같아요' : (gap > 0 ? '내가 ' : 'AI가 ') + won(Math.abs(gap)) + '원 앞서요', x + 24, by + 50, wd - 48, 19, true, gap >= 0 ? COL.green : COL.orange);
+    var fy = y + 130, cx = x + 16;
+    txt('단골', cx, fy, 14, false, COL.sub); cx += 36;
+    myFans().forEach(function (f) {
+      var s = f.here ? f.name + ' ' + hearts(f.hearts) : f.name + ' 떠남';
+      var wd2 = tw(s, 14, true) + 12;
+      if (cx + wd2 > x + wd - 12) return;
+      rr(cx, fy - 17, wd2, 24, 6, f.here ? COL.panel : COL.redSoft, f.here ? COL.line : COL.red, 1.2);
+      txt(s, cx + 6, fy, 14, true, f.here ? (f.hearts < 2 ? COL.red : COL.ink) : COL.red);
+      cx += wd2 + 5;
+    });
+    var by = y + 146;
+    rr(x + 10, by, wd - 20, h - 150, 9, COL.orangeSoft);
+    var ls = wrap(intelLine(), wd - 44, 14, false);
+    ls.slice(0, 2).forEach(function (l, k) { txt(l, x + 20, by + 22 + k * 20, 14, false); });
+    var busy = !!me.helper('look'), bw = (wd - 44) / 2;
+    button(busy ? '둘러보는 중' : '둘러보기 · 30분', x + 18, by + 54, bw, 50, doLook, { size: 15, disabled: busy || S.scene !== 'play' });
+    button('조사원 · 3만 원', x + 26 + bw, by + 54, bw, 50, doSpy, { size: 15, fill: COL.yellowSoft, disabled: me.spyDay === w.day || S.scene !== 'play' });
   }
   function mOrderCard(x, y, wd, h) {
-    var w = S.world, me = w.me, arr = me.orderDay();
-    if (arr == null) {
-      txt('발주', x + 16, y + 24, 18, true);
-      wrap('남은 발주가 없어요. 5일째 아침이 마지막 입고예요.', wd - 32, 16, false).forEach(function (l, k) { txt(l, x + 16, y + 56 + k * 24, 16, false, COL.sub); });
-      return;
-    }
-    var fw = w.weather.forecast[arr];
-    txt((arr === w.day + 1 ? '내일' : '모레') + ' 아침 들어올 발주', x + 16, y + 24, 18, true);
-    draw(SPR.weather(fw, 2), x + wd - 46, y);
-    txt('예보 ' + WNAME[fw], x + wd - 52, y + 23, 15, false, COL.sub, 'right');
-    var edited = me.override[arr] ? Object.keys(me.override[arr]).length : 0;
-    txt('추천대로 ' + (P.length - edited) + '품목 · 고친 ' + edited + '품목', x + 16, y + 52, 15, false, COL.sub);
-    outlookLine(me.outlook(arr), x + 16, y + 80, 14, true);
-    var rows = weatherRows(arr, 1);
-    if (!rows.length) txt('예보로 크게 달라질 품목은 없어요.', x + 16, y + 120, 16, false);
-    rows.forEach(function (o, k) {
-      var ry = y + 94 + k * 46;
-      rr(x + 12, ry, wd - 24, 40, 8, COL.panel, COL.line, 1.5);
-      fitTxt(P[o.i].name, x + 24, ry + 26, 150, 16, true);
-      txt('예보 ×' + (Math.round(o.m * 10) / 10), x + 186, ry + 26, 15, false, COL.sub);
-      txt(o.q + '개', x + wd - 24, ry + 27, 18, true, o.edited ? COL.green : COL.ink, 'right');
-    });
-    button('발주서 열기', x + 12, y + h - 62, wd - 24, 52, openOrder, { fill: COL.green, color: '#FFFDF8', size: 19 });
+    var w = S.world, me = w.me, arr = me.orderDay(), fw = w.weather.forecast[arr];
+    txt(arrLabel(arr) + '(' + wday(arr) + ') 아침 들어올 발주', x + 16, y + 22, 17, true);
+    draw(SPR.weather(fw, 2), x + wd - 46, y - 2);
+    var left = w.t < C.CUTOFF ? C.CUTOFF - w.t : null, red = left != null && left < 60;
+    txt(left != null ? '마감까지 ' + fmtDur(left) : '오늘 발주는 마감', x + 16, y + 48, 15, true, red ? COL.red : COL.ink);
+    txt('예보 ' + WNAME[fw], x + wd - 16, y + 48, 15, false, COL.sub, 'right');
+    var oc = orderCounts(arr);
+    fitTxt(cycleNote(arr) + ' ' + oc.n + '품목' + (oc.promo ? ' · 행사 ' + oc.promo : '') + (oc.edited ? ' · 고침 ' + oc.edited : ''), x + 16, y + 74, wd - 32, 15, false, COL.sub);
+    outlookParts(me.outlook(arr), true).forEach(function (pt, k) { txt(pt.t, x + 16, y + 100 + k * 21, 15, true, pt.bad ? COL.red : COL.ink); });
+    var py = y + 166;
+    if (oc.promo) {
+      button('행사만 보기', x + 12, py, (wd - 32) / 2, 46, function () { S.promoOnly = true; openOrder(); }, { size: 16, fill: COL.yellowSoft });
+      button('행사 대비', x + 20 + (wd - 32) / 2, py, (wd - 32) / 2, 46, function () { prepPromo(arr); }, { size: 16 });
+    } else txt(w.week(arr) < 1 ? '본사 행사는 2주차부터예요.' : '이번 발주엔 행사 상품이 없어요.', x + 16, py + 28, 15, false, COL.sub);
+    button('발주서 열기', x + 12, y + h - 58, wd - 24, 50, function () { S.promoOnly = false; openOrder(); }, { fill: COL.green, color: '#FFFDF8', size: 19 });
   }
   function mInvest(x, y, wd, h) {
-    var me = S.world.me;
-    var items = INVEST;
-    items.forEach(function (it, k) {
-      var ry = y + k * 108, on = me[it.key];
-      rr(x + 12, ry, wd - 24, 100, 10, on ? COL.greenSoft : COL.panel, on ? COL.green : COL.line, 2);
-      txt(it.name, x + 26, ry + 30, 18, true);
-      txt(won(it.fee) + '원/일', x + 26 + tw(it.name, 18, true) + 12, ry + 30, 16, true, COL.sub);
-      wrap(it.desc, wd - 160, 15, false).slice(0, 2).forEach(function (l, j) { txt(l, x + 26, ry + 58 + j * 21, 15, false, COL.sub); });
-      button(on ? '빼기' : '들이기', x + wd - 120, ry + 26, 96, 52, function () { toggleInvest(it); },
-        { size: 17, fill: on ? COL.panel : COL.yellowSoft, disabled: S.scene !== 'play' });
+    INVEST.forEach(function (it, k) {
+      var ry = y + k * 64, st = invState(it);
+      rr(x + 10, ry, wd - 20, 58, 10, st.on ? COL.greenSoft : COL.panel, st.on ? COL.green : COL.line, 2);
+      txt(it.name, x + 22, ry + 24, 16, true);
+      txt(it.fee ? won(it.fee) + '원/일' : '', x + 22 + tw(it.name, 16, true) + 8, ry + 24, 14, false, COL.sub);
+      if (st.building) {
+        rr(x + 22, ry + 36, 180, 9, 4.5, '#ECE7E0');
+        rr(x + 22, ry + 36, Math.max(9, 180 * st.frac), 9, 4.5, COL.green);
+        txt(fmtDur(st.left), x + 210, ry + 46, 14, false, COL.sub);
+      } else fitTxt(st.on ? it.desc : it.desc + ' · ' + fmtDur(C.BUILD[it.key]), x + 22, ry + 47, wd - 140, 14, false, COL.sub);
+      var lab = st.on ? '빼기' : st.building ? '멈추기' : st.blocked ? '대기' : '짓기';
+      button(lab, x + wd - 100, ry + 5, 82, 48, function () { invAct(it); },
+        { size: 16, fill: st.on || st.building ? COL.panel : COL.yellowSoft, disabled: st.blocked || S.scene !== 'play' });
     });
-    txt('하루 사용료 · 언제든 들이고 뺄 수 있어요', x + 16, y + h - 12, 15, false, COL.sub);
   }
-  // ---- 휴대폰 발주서: 왼쪽 카테고리, 오른쪽 그 줄 상품 ----
+  // ---- 휴대폰 발주서: 왼쪽 카테고리(오늘 시킬 것만), 오른쪽 그 줄 상품 ----
   function shortCat(n) { return n.split('·').slice(0, 2).join('·'); }
   function mOrder() {
     var w = S.world, me = w.me, arr = S.orderArr;
-    if (me.orderDay() !== arr) { arr = S.orderArr = me.orderDay(); if (arr == null) { S.scene = S.orderFrom || 'play'; return; } }
+    if (me.orderDay() !== arr) arr = S.orderArr = me.orderDay();
     card(8, 8, W - 16, H - 16);
     var fw = w.weather.forecast[arr];
     txt('발주서', 24, 44, 24, true);
-    fitTxt((arr + 1) + '일째(' + wday(arr) + ') 아침 입고 · 마감 ' + (arr === w.day + 1 ? '오늘' : '내일') + ' 10시', 110, 42, 330, 16, false, COL.sub);
-    draw(SPR.weather(fw, 2), 446, 18);
-    txt('예보 ' + WNAME[fw], 484, 42, 17, true);
-    button('추천대로 되돌리기', 586, 16, 180, 50, function () { delete me.override[arr]; }, { size: 16 });
-    button('닫기', 776, 16, 160, 50, closeOrder, { size: 18, fill: COL.green, color: '#FFFDF8' });
-    // 카테고리 2열 × 5줄
-    var gw = 140, gh = 52, ci0 = S.ocat || 0;
-    CATS.forEach(function (c, ci) {
-      var gx = 20 + (ci % 2) * (gw + 6), gy = 76 + Math.floor(ci / 2) * (gh + 6), on = ci === ci0;
-      var ed = 0; BY_CAT[ci].forEach(function (p) { var q = me.orderQty(p.idx, arr); if (me.override[arr] && me.override[arr][p.idx] != null && q !== me.recommend(p.idx, arr, 'base')) ed++; });
+    fitTxt(arrLabel(arr) + '(' + wday(arr) + ') 아침 입고', 110, 34, 180, 15, false, COL.sub);
+    draw(SPR.weather(fw, 2), 110, 38);
+    txt('예보 ' + WNAME[fw], 146, 60, 15, true);
+    button(S.promoOnly ? '전체 보기' : '행사만', 432, 16, 112, 50, function () { S.promoOnly = !S.promoOnly; }, { size: 16, fill: S.promoOnly ? COL.ink : COL.yellowSoft, color: S.promoOnly ? '#FFFDF8' : COL.ink, flat: true });
+    button('행사 대비', 552, 16, 112, 50, function () { prepPromo(arr); }, { size: 16 });
+    button('추천대로', 672, 16, 112, 50, function () { delete me.override[arr]; }, { size: 16 });
+    button('닫기', 792, 16, 144, 50, closeOrder, { size: 18, fill: COL.green, color: '#FFFDF8' });
+    var cats = [];
+    CATS.forEach(function (c, ci) { if (BY_CAT[ci].some(function (p) { return me.orderable(p.idx, arr); })) cats.push(ci); });
+    if (cats.indexOf(S.ocat) < 0) S.ocat = cats[0];
+    var gw = 140, gh = 50, ci0 = S.ocat;
+    cats.forEach(function (ci, n) {
+      var gx = 20 + (n % 2) * (gw + 6), gy = 80 + Math.floor(n / 2) * (gh + 6), on = !S.promoOnly && ci === ci0;
+      var ed = 0, pr = 0;
+      BY_CAT[ci].forEach(function (p) {
+        if (me.override[arr] && me.override[arr][p.idx] != null) ed++;
+        if (promoOf(p.idx, arr)) pr++;
+      });
       rr(gx, gy, gw, gh, 9, on ? COL.ink : COL.panel, on ? COL.ink : COL.line, 2);
-      fitTxt(shortCat(c.name), gx + 10, gy + 24, gw - 20, 16, true, on ? '#FFFDF8' : COL.ink, 'left', 13);
-      txt(BY_CAT[ci].length + '품목' + (ed ? ' · 고침 ' + ed : ''), gx + 10, gy + 44, 14, false, on ? '#E8E2DA' : (ed ? COL.green : COL.sub));
-      hit(gx, gy, gw, gh, function () { S.ocat = ci; });
+      fitTxt(shortCat(CATS[ci].name), gx + 10, gy + 23, gw - 20, 16, true, on ? '#FFFDF8' : COL.ink, 'left', 13);
+      txt(BY_CAT[ci].length + '품목' + (pr ? ' · 행사 ' + pr : '') + (ed ? ' · 고침' : ''), gx + 10, gy + 42, 14, false, on ? '#E8E2DA' : (ed ? COL.green : COL.sub));
+      hit(gx, gy, gw, gh, function () { S.ocat = ci; S.promoOnly = false; });
     });
-    outlookParts(me.outlook(arr)).forEach(function (pt, k) { txt(pt.t, 24, 384 + k * 20, 15, true, pt.bad ? COL.red : COL.sub); });
-    // 오른쪽: 고른 카테고리
-    var rx = 318, rw = W - 16 - rx, list = BY_CAT[ci0];
-    txt(CATS[ci0].name, rx, 96, 19, true);
-    button('줄 −20%', rx + rw - 212, 70, 100, 48, function () { catScale(ci0, arr, 0.8); }, { size: 16, flat: true });
-    button('줄 +20%', rx + rw - 104, 70, 100, 48, function () { catScale(ci0, arr, 1.2); }, { size: 16, flat: true });
+    var oy = 80 + Math.ceil(cats.length / 2) * (gh + 6) + 18;
+    outlookParts(me.outlook(arr), true).forEach(function (pt, k) { if (oy + k * 20 < 428) txt(pt.t, 24, oy + k * 20, 15, true, pt.bad ? COL.red : COL.sub); });
+    // 오른쪽
+    var rx = 318, rw = W - 16 - rx, list;
+    if (S.promoOnly) {
+      list = P.filter(function (p, i) { return me.orderable(i, arr) && promoOf(i, arr); }).map(function (p) { return p; });
+      txt('행사 상품만', rx, 96, 19, true);
+      if (!list.length) { fitTxt(w.week(arr) < 1 ? '본사 행사는 2주차부터 시작해요.' : '이번 발주에 들어가는 행사 상품이 없어요.', rx, 150, rw, 16, false, COL.sub); return; }
+    } else {
+      list = BY_CAT[ci0].filter(function (p) { return me.orderable(p.idx, arr); });
+      txt(CATS[ci0].name, rx, 96, 19, true);
+      button('−20%', rx + rw - 172, 72, 80, 46, function () { catScale(ci0, arr, 0.8); }, { size: 16, flat: true });
+      button('+20%', rx + rw - 84, 72, 80, 46, function () { catScale(ci0, arr, 1.2); }, { size: 16, flat: true });
+    }
     var cols = { name: rx, led: rx + 206, shelf: rx + 256, rec: rx + 306, minus: rx + 338, qty: rx + 420, plus: rx + 446, fc: rx + rw };
     var hy = 140;
     txt('상품', cols.name, hy, 14, false, COL.sub);
@@ -1525,14 +1793,16 @@ var GAME = (function () {
     txt('매대', cols.shelf, hy, 14, false, COL.sub, 'center');
     txt('추천', cols.rec, hy, 14, false, COL.sub, 'center');
     txt('발주', cols.qty, hy, 14, false, COL.sub, 'center');
-    txt('예보', cols.fc, hy, 14, false, COL.sub, 'right');
+    txt('메모', cols.fc, hy, 14, false, COL.sub, 'right');
     var top = 148, lh = Math.min(54, Math.floor((H - 18 - top) / list.length));
     list.forEach(function (p, k) {
       var i = p.idx, v = me.inv[i], ly = top + k * lh, mid = ly + lh / 2 + 6;
       var q = me.orderQty(i, arr), r = me.recommend(i, arr, 'base'), ed = me.override[arr] && me.override[arr][i] != null && q !== r;
-      var alive = me.shelfAlive(i);
+      var alive = me.shelfAlive(i), pr = promoOf(i, arr);
       if (k % 2 === 0) { ctx.fillStyle = 'rgba(52,46,50,0.035)'; ctx.fillRect(rx - 8, ly, rw + 12, lh); }
-      fitTxt(p.name, cols.name, mid, 180, 16, ed, ed ? COL.green : COL.ink, 'left', 13);
+      var nx = cols.name;
+      if (pr) { tag(nx, mid - 13, 0.9); nx += 22; }
+      fitTxt(SD.shortName(p), nx, mid, 196 - (nx - cols.name), 16, ed, ed ? COL.green : COL.ink, 'left', 13);
       txt(String(v.ledger), cols.led, mid, 16, false, COL.ink, 'center');
       txt(String(alive), cols.shelf, mid, 16, alive === 0, alive === 0 ? COL.red : COL.ink, 'center');
       txt(String(r), cols.rec, mid, 16, false, COL.sub, 'center');
@@ -1540,95 +1810,114 @@ var GAME = (function () {
       var ovr = me.overAt(i, arr, q);
       txt(String(q), cols.qty, mid + 1, 19, true, ovr ? COL.red : ed ? COL.green : COL.ink, 'center');
       button('+', cols.plus, ly + 2, 56, lh - 4, function () { me.setOrder(i, arr, q + 1); }, { size: 22, flat: true });
-      var m = SD.wMult(p, fw) * SD.WEATHER[fw].traffic;
-      if (ovr) txt('버림 ' + ovr, cols.fc, mid, 15, true, COL.red, 'right');
-      else if (Math.abs(m - 1) > 0.12) txt((m > 1 ? '많이 ×' : '덜 ×') + (Math.round(m * 10) / 10), cols.fc, mid, 15, m > 1, m > 1 ? COL.ink : COL.sub, 'right');
+      var nt = noteFor(i, arr, q, false);
+      if (nt) fitTxt(nt.t.replace('예보로 더 나감', '많이').replace('예보로 덜 나감', '덜'), cols.fc, mid, rw - 512, 14, nt.b, nt.c, 'right', 12);
     });
   }
   // ---- 휴대폰 하루 끝 ----
   function mDayEnd() {
-    var w = S.world, me = w.me, ai = w.ai, d = w.day;
+    var w = S.world, me = w.me, d = w.day;
     card(8, 8, W - 16, H - 16);
-    txt((d + 1) + '일째(' + wday(d) + ') 마감', 28, 50, 24, true);
-    draw(SPR.weather(w.weather.actual[d], 2), 228, 24);
-    var a = me.stats[d], b = ai.stats[d], c1 = 352, c2 = 468;
-    txt('나', c1, 86, 16, true, COL.green, 'right');
-    txt('길 건너 AI', c2, 86, 16, true, COL.orange, 'right');
-    var rows = [
-      ['오늘 순이익', man(me.profit(d)), man(ai.profit(d))],
-      ['매출', won(a.sales), won(b.sales)],
-      ['결품', a.stockouts + '건 ' + pct(soRate(me, d)), b.stockouts + '건 ' + pct(soRate(ai, d))],
-      ['폐기', won(a.waste), won(b.waste)],
-      ['떠난 손님', a.lost + '명', b.lost + '명']
-    ];
-    rows.forEach(function (r, k) {
-      var ry = y0(k);
-      ctx.fillStyle = COL.line; ctx.fillRect(26, ry - 23, 446, 1);
+    txt(dayLabel(d) + ' 마감', 28, 48, 22, true);
+    draw(SPR.weather(w.weather.actual[d], 2), 420, 22);
+    dayRows(d).forEach(function (r, k) {
+      var ry = 92 + k * 32;
+      ctx.fillStyle = COL.line; ctx.fillRect(26, ry - 22, 446, 1);
       txt(r[0], 28, ry, 16, false, COL.sub);
-      txt(r[1], c1, ry, 17, true, COL.ink, 'right');
-      txt(r[2], c2, ry, 17, true, COL.ink, 'right');
+      txt(r[1], 470, ry, 18, true, r[2] ? COL.red : COL.ink, 'right');
     });
-    function y0(k) { return 120 + k * 34; }
-    var hx = 504, hw = W - 16 - hx - 16, cy = 50;
+    var nd = d + 1, fw = w.weather.forecast[nd];
+    rr(22, 256, 456, 84, 9, '#F1EDE7');
+    draw(SPR.weather(fw, 2), 32, 264);
+    fitTxt('내일(' + wday(nd) + ') 예보 ' + WNAME[fw], 74, 286, 390, 16, true);
+    fitTxt(missionNow(), 34, 326, 432, 14, false, COL.sub);
+    var hx = 504, hw = W - 16 - hx - 16, cy = 48;
     txt('왜 이렇게 됐나', hx, cy, 18, true);
     cy += 28;
     dayCauses(d).forEach(function (c) {
-      if (cy > 200) return;
+      if (cy > 214) return;
       txt(c.k, hx, cy, 15, true, c.good ? COL.green : COL.ink); cy += 20;
-      wrap(c.t, hw - 8, 14, false).slice(0, 2).forEach(function (l) { if (cy < 226) txt(l, hx, cy, 14, false, COL.sub); cy += 19; });
+      wrap(c.t, hw - 8, 14, false).slice(0, 2).forEach(function (l) { if (cy < 236) txt(l, hx, cy, 14, false, COL.sub); cy += 19; });
       cy += 4;
     });
-    rr(hx - 8, 234, hw + 8, 50, 8, COL.yellowSoft, COL.yellow, 1.5);
-    wrap('내일: ' + nextTip(d), hw - 8, 14, false).slice(0, 2).forEach(function (l, j) { txt(l, hx, 254 + j * 19, 14, j === 0, COL.ink); });
-    var nd = d + 1, fw = w.weather.forecast[nd];
-    rr(22, 290, W - 44, 46, 9, '#F1EDE7');
-    draw(SPR.weather(fw, 2), 32, 297);
-    fitTxt('내일(' + wday(nd) + ') 예보 ' + WNAME[fw] + ' · 내일 아침 ' + (me.orders[nd] ? me.orders[nd].reduce(function (s, q) { return s + q; }, 0) : 0) + '개 입고 예정', 74, 319, W - 120, 16, false);
-    button('발주서 보기', 22, 350, 280, 66, openOrder, { size: 19 });
-    button((nd + 1) + '일째 시작', W - 22 - 320, 350, 320, 66, nextDay, { fill: COL.green, color: '#FFFDF8', size: 21 });
+    rr(hx - 8, 256, hw + 8, 84, 8, COL.yellowSoft, COL.yellow, 1.5);
+    txt('내일 해 볼 것', hx, 280, 15, true);
+    wrap(nextTip(d), hw - 8, 14, false).slice(0, 2).forEach(function (l, j) { txt(l, hx, 302 + j * 20, 14, false, COL.ink); });
+    var wkEnd = w.weekEnd();
+    button('발주서 보기', 22, 352, 280, 64, openOrder, { size: 19 });
+    button(wkEnd ? (w.week() + 1) + '주차 결산 보기' : (nd + 1) + '일째 시작', W - 22 - 340, 352, 340, 64, afterDay, { fill: COL.green, color: '#FFFDF8', size: 20 });
+  }
+  // ---- 휴대폰 주간 결산 ----
+  function mWeek() {
+    var w = S.world, wk = w.week(), me = w.me;
+    card(8, 8, W - 16, H - 16);
+    txt((wk + 1) + '주차 결산', 24, 44, 22, true);
+    var cmp = weekCompare(wk), good = cmp.a.profit >= cmp.b.profit;
+    rr(20, 58, 452, 40, 9, good ? COL.greenSoft : COL.orangeSoft);
+    fitTxt(cmp.head, 32, 84, 428, 17, true, good ? COL.green : COL.orange);
+    txt('우리', 360, 120, 15, true, COL.green, 'right');
+    txt('길 건너', 466, 120, 15, true, COL.orange, 'right');
+    cmp.rows.forEach(function (r, k) {
+      var ry = 146 + k * 26;
+      txt(r[0], 26, ry, 15, false, COL.sub);
+      txt(r[1], 360, ry, 16, true, COL.ink, 'right');
+      txt(r[2], 466, ry, 16, true, COL.ink, 'right');
+    });
+    var ml = w.missionLog[wk] || {}, mine = ml.p || {}, mm = w.mission(wk);
+    rr(20, 276, 452, 64, 9, mine.ok ? COL.greenSoft : '#F1EDE7');
+    fitTxt('미션 · ' + mm.text, 32, 300, 428, 15, true);
+    var mv = missionShort({ m: mm, v: mine.v || 0, ok: mine.ok });
+    fitTxt(mine.ok ? '달성 · 장려금 ' + won(C.MISSION_BONUS) + '원' : '못 했어요 · 결과 ' + mv.vs, 32, 328, 428, 15, false, mine.ok ? COL.green : COL.ink);
+    // 오른쪽: 보상 3개
+    var rx = 490, rw = W - 24 - rx, taken = (w.rewardTaken || {})[wk];
+    txt(taken ? '보상을 골랐어요' : '보상 하나 골라요', rx, 44, 18, true);
+    me.rewardOptions(wk).forEach(function (k, j) {
+      var ry = 58 + j * 62, R = SD.REWARDS[k], on = taken === k;
+      rr(rx, ry, rw, 56, 9, on ? COL.greenSoft : COL.panel, on ? COL.green : COL.line, 2);
+      fitTxt(R.name, rx + 12, ry + 23, rw - 24, 16, true, on ? COL.green : COL.ink);
+      fitTxt(R.desc, rx + 12, ry + 45, rw - 24, 14, false, COL.sub);
+      if (!taken) hit(rx, ry, rw, 56, function () { takeReward(k); });
+    });
+    var nw = nextWeekInfo(wk);
+    rr(rx, 248, rw, 92, 9, '#F1EDE7');
+    fitTxt((wk + 2) + '주차 미션: ' + nw.mission, rx + 12, 270, rw - 24, 14, false);
+    var pl = nw.promos.length ? '행사: ' + nw.promos.map(function (p) { return SD.shortName(P.filter(function (x) { return x.name === p.name; })[0]) + ' ' + p.lift; }).join(' · ') : '다음 주 행사는 없어요.';
+    wrap(pl, rw - 24, 14, false).slice(0, 2).forEach(function (l, k) { txt(l, rx + 12, 292 + k * 19, 14, false, COL.ink); });
+    if (nw.rule) fitTxt(nw.rule, rx + 12, 332, rw - 24, 13, false, COL.sub, 'left', 12);
+    button('여기서 마치기', 22, 352, 260, 64, finishFromWeek, { size: 18 });
+    button(taken ? (wk + 2) + '주차 시작' : '보상을 먼저 골라요', W - 22 - 340, 352, 340, 64, function () { nextDay(); },
+      { fill: COL.green, color: '#FFFDF8', size: 20, disabled: !taken });
   }
   // ---- 휴대폰 결과 ----
   function mResult() {
     var w = S.world, R = S.resultCache; if (!R) { finishGame(); R = S.resultCache; }
     card(8, 8, W - 16, H - 16);
-    var winp = R.r.me > R.r.ai;
     draw(SPR.trophy(3), 26, 22);
-    fitTxt(winp ? '이겼어요!' : '이번엔 AI가 더 남겼어요', 96, 54, 360, 26, true, winp ? COL.green : COL.orange);
-    txt('5일 순이익', 96, 80, 15, false, COL.sub);
-    txt('나 ' + won(R.r.me) + '원', 28, 122, 22, true, COL.green);
-    txt('길 건너 AI ' + won(R.r.ai) + '원', 28, 152, 18, true, COL.orange);
-    var sx = 22, sy = 166, sw2 = 432, sl = R.share.split('\n');
-    rr(sx, sy, sw2, 162, 10, '#F1EDE7');
-    fitTxt(sl[0], sx + 14, sy + 24, sw2 - 28, 15, false, COL.sub);
-    w.weather.actual.forEach(function (k, d) {
-      draw(SPR.weather(k, 2), sx + 14 + d * 42, sy + 34);
-      rr(sx + 16 + d * 42, sy + 70, 28, 28, 5, w.me.profit(d) >= w.ai.profit(d) ? COL.green : COL.orange);
-    });
-    txt('초록 = 내가 더 남긴 날', sx + 230, sy + 90, 15, false, COL.sub);
-    fitTxt(sl[3], sx + 14, sy + 126, sw2 - 28, 16, false);
-    fitTxt(sl[4], sx + 14, sy + 151, sw2 - 28, 17, true);
-    button(S.copied > S.realT ? '복사했어요' : '결과 복사', sx, 340, 206, 56, copyShare, { size: 18 });
-    button('다시 하기', sx + 226, 340, 206, 56, function () { startPlay(); }, { fill: COL.green, color: '#FFFDF8', size: 18 });
-    var rec = S.records[S.seed];
-    if (rec) fitTxt('오늘 시드 ' + rec.plays + '판째 · 내 최고 ' + won(rec.best) + '원', sx, 418, 432, 14, false, COL.sub);
-    // 오른쪽: 복기 / 그래프
-    var rx = 476, rw = W - 16 - rx - 12, tab = S.resTab || 'review';
-    [['review', '복기'], ['graph', '그래프']].forEach(function (t, k) {
-      var on = tab === t[0];
-      button(t[1], rx + k * 128, 18, 120, 48, function () { S.resTab = t[0]; },
-        { fill: on ? COL.ink : COL.panel, color: on ? '#FFFDF8' : COL.ink, stroke: on ? COL.ink : COL.line, size: 17, flat: true });
-    });
-    if (tab === 'graph') { drawGraph(rx, 76, rw, 344, R.sku); return; }
-    var size = 16, blocks;
+    fitTxt(R.r.weeks + '주 운영을 마쳤어요', 96, 50, 360, 24, true);
+    fitTxt(softGap(R.r.me - R.r.ai).replace('이번 주는 ', ''), 96, 78, 360, 15, false, COL.sub);
+    txt('우리 ' + won(R.r.me) + '원', 28, 124, 20, true, COL.green);
+    txt('길 건너 ' + won(R.r.ai) + '원', 28, 152, 17, true, COL.orange);
+    txt('주', 28, 186, 14, false, COL.sub); txt('우리', 230, 186, 14, false, COL.green, 'right'); txt('길 건너', 350, 186, 14, false, COL.orange, 'right'); txt('미션', 440, 186, 14, false, COL.sub, 'right');
+    for (var k = 0; k < R.r.weeks && k < 5; k++) {
+      var ry = 210 + k * 24, ml = w.missionLog[k];
+      txt((k + 1) + '주차', 28, ry, 15, false);
+      txt(man(w.me.weekSum(k).profit), 230, ry, 15, true, COL.ink, 'right');
+      txt(man(w.ai.weekSum(k).profit), 350, ry, 15, true, COL.ink, 'right');
+      txt(ml ? (ml.p.ok ? '달성' : '−') : '', 440, ry, 15, true, ml && ml.p.ok ? COL.green : COL.sub, 'right');
+    }
+    button(S.copied > S.realT ? '복사했어요' : '결과 복사', 22, 352, 206, 64, copyShare, { size: 18 });
+    button('처음으로', 248, 352, 206, 64, function () { S.scene = 'start'; }, { fill: COL.green, color: '#FFFDF8', size: 18 });
+    var rx = 476, rw = W - 16 - rx - 12, size = 16;
+    txt('복기', rx, 46, 19, true);
     function layout(sz) {
       var out = [], hgt = 0;
       R.lines.forEach(function (l, k) { var ls = wrap((k + 1) + '. ' + l, rw, sz, false); out.push({ ls: ls, bold: false }); hgt += ls.length * (sz + 6) + 6; });
       var fl = wrap(R.field, rw - 24, sz, true); out.push({ ls: fl, bold: true }); hgt += fl.length * (sz + 6) + 24;
       return { out: out, hgt: hgt };
     }
-    blocks = layout(size);
-    while (blocks.hgt > 338 && size > 14) { size--; blocks = layout(size); }
-    var cy = 98;
+    var blocks = layout(size);
+    while (blocks.hgt > 350 && size > 14) { size--; blocks = layout(size); }
+    var cy = 78;
     blocks.out.forEach(function (b) {
       if (b.bold) {
         rr(rx - 6, cy - size - 4, rw + 12, b.ls.length * (size + 6) + 18, 9, COL.yellowSoft);
@@ -1643,44 +1932,31 @@ var GAME = (function () {
   // ---- 휴대폰 시작 화면 ----
   function mStart() {
     S.seed = S.seed || todaySeed();
-    var wth = makeForecast();
     card(8, 8, W - 16, H - 16);
     rr(26, 22, 196, 46, 10, COL.ink);
     txt('STORE DUEL', 124, 53, 24, true, '#FFFDF8', 'center');
-    txt('편의점 점장 5일', 236, 54, 22, true);
-    txt('오늘의 매장 · ' + S.seed + ' · 주거지 상권', 28, 96, 16, false, COL.sub);
-    txt('5일 예보', 28, 128, 17, true);
-    txt('가끔 빗나가요', 110, 128, 15, false, COL.sub);
-    wth.forEach(function (k, d) {
-      var cx = 26 + d * 106;
-      rr(cx, 140, 98, 104, 10, COL.panel, COL.line, 2);
-      txt((d + 1) + '일 · ' + DOW[(S.startDow + d) % 7], cx + 49, 162, 15, false, COL.sub, 'center');
-      draw(SPR.weather(k, 3), cx + 25, 168);
-      txt(WNAME[k], cx + 49, 236, 16, true, COL.ink, 'center');
+    txt('편의점 점장', 236, 54, 22, true);
+    txt('오늘의 매장 · ' + S.seed, 28, 94, 15, false, COL.sub);
+    txt('어디에 열까요', 28, 128, 17, true);
+    pickRow(26, 140, 440, 52, AREA_KEYS.map(function (k) { return [k, SD.AREAS[k].name]; }), S.area, function (k) { S.area = k; }, 17);
+    fitTxt(SD.AREAS[S.area].desc, 28, 214, 440, 14, false, COL.sub);
+    txt('길 건너 점장', 28, 250, 17, true);
+    pickRow(26, 262, 440, 52, [[1, '신입'], [2, '경력'], [3, '본사 AI']], S.aiLevel, function (k) { S.aiLevel = k; }, 17);
+    fitTxt(AI_DESC[S.aiLevel], 28, 336, 440, 14, false, COL.sub);
+    var rec = S.records[recKey()];
+    fitTxt(rec ? '같은 조건 ' + rec.plays + '판 · 최고 ' + won(rec.best) + '원' : '이 조건으로는 첫 판이에요.', 28, 414, 440, 14, false, COL.sub);
+    var ax = 492, aw = W - 24 - ax;
+    rr(ax, 22, aw, 196, 12, '#F1EDE7');
+    txt('하는 법', ax + 16, 50, 17, true);
+    ['직원을 끌어다 계산·진열·휴식에 놓아요.', '10시까지 발주서를 고치면 다음 날 아침에 들어와요.', '알림이 뜨면 검수·마감 할인, 빈 매대는 눌러 실사.', '한 주 7일 · 하루 1분 · 주마다 결산과 보상.'].forEach(function (s, k) {
+      var ly = 82 + k * 34;
+      rr(ax + 14, ly - 20, 26, 26, 7, COL.greenSoft, COL.green, 2);
+      txt(String(k + 1), ax + 27, ly - 1, 15, true, COL.green, 'center');
+      fitTxt(s, ax + 50, ly, aw - 62, 15, false, COL.ink, 'left', 13);
     });
-    txt('하는 법', 28, 276, 17, true);
-    ['직원을 끌어다 계산·진열·휴식에 놓아요.',
-      '오전 10시까지 발주서를 고치면 다음 날 아침에 들어와요.',
-      '알림이 뜨면 검수·마감 할인을 정하고, 빈 매대는 눌러서 실사해요.'].forEach(function (s, k) {
-      var ly = 306 + k * 34;
-      rr(26, ly - 21, 28, 28, 7, COL.greenSoft, COL.green, 2);
-      txt(String(k + 1), 40, ly - 1, 16, true, COL.green, 'center');
-      fitTxt(s, 64, ly, 500, 16, false);
-    });
-    var rec = S.records[S.seed];
-    txt(rec ? '오늘 기록: ' + rec.plays + '판 · 최고 ' + won(rec.best) + '원' : '오늘 첫 판이에요.', 28, 414, 15, false, COL.sub);
-    var ax = 588, aw = W - 24 - ax;
-    rr(ax, 22, aw, 150, 12, COL.orangeSoft, COL.orange, 2);
-    draw(SPR.bot(2, Math.floor(S.realT * 2) % 2, 3), ax + 14, 42);
-    txt('길 건너 AI 점장', ax + 86, 54, 18, true, COL.orange);
-    txt('경력 점장 · Lv2', ax + 86, 80, 16, true);
-    txt('같은 날씨, 같은 손님, 같은 돈.', ax + 86, 110, 15, false, COL.sub);
-    txt('5일 순이익으로 겨뤄요.', ax + 86, 134, 15, false, COL.sub);
-    rr(ax, 184, aw, 84, 12, COL.greenSoft, COL.green, 2);
-    ctx.save(); ctx.beginPath(); ctx.rect(ax + 14, 196, 48, 54); ctx.clip(); draw(SPR.char('mgr', 0, 0, 3), ax + 14, 194); ctx.restore();
-    txt('내 가게 · 점장 + 알바 1명', ax + 74, 218, 17, true, COL.green);
-    txt('하루 90초 · 일시정지와 2배속', ax + 74, 246, 15, false, COL.sub);
-    button('시작', ax, 300, aw, 96, startPlay, { fill: COL.green, color: '#FFFDF8', size: 26 });
+    var sv = savedInfo();
+    if (sv) button('이어 하기 · ' + SD.AREAS[sv.area].name + ' ' + (sv.day + 2) + '일째', ax, 236, aw, 60, continueGame, { size: 17 });
+    button('새로 시작', ax, sv ? 312 : 252, aw, sv ? 84 : 120, startPlay, { fill: COL.green, color: '#FFFDF8', size: 24 });
   }
 
   // ---------- 입력 ----------
@@ -1718,7 +1994,11 @@ var GAME = (function () {
     else if (k === '2') setSpeed(2);
     else if (k === 'o' || k === 'O') { if (S.scene === 'play') openOrder(); }
     else if (k === 'Escape') { if (S.scene === 'order') closeOrder(); else S.sel = null; }
-    else if (k === 'Enter') { if (S.scene === 'start') startPlay(); else if (S.scene === 'dayEnd') nextDay(); }
+    else if (k === 'Enter') {
+      if (S.scene === 'start') startPlay();
+      else if (S.scene === 'dayEnd') afterDay();
+      else if (S.scene === 'week' && (S.world.rewardTaken || {})[S.world.week()]) nextDay();
+    }
   }
 
   // ---------- 부팅 ----------
@@ -1776,7 +2056,7 @@ var GAME = (function () {
   // 테스트용 손잡이
   return {
     boot: boot, render: render, advance: advance, down: down, move: move, up: up, key: key,
-    click: function (x, y) { down(x, y); up(x, y); }, state: S, start: startPlay, nextDay: nextDay,
+    click: function (x, y) { down(x, y); up(x, y); }, state: S, start: startPlay, nextDay: nextDay, afterDay: afterDay, takeReward: takeReward, cont: continueGame, finish: finishFromWeek,
     taskRect: function (id) { return taskRects[id]; }, W: W, H: H, tx: tx, ty: ty,
     // 화면 좌표(휴대폰 배치에선 줄어든 매장 기준)
     storePt: function (x, y) { var px = OX + x * T, py = OY + y * T; return MOB ? { x: px * MK + MSX - (OX - 6) * MK, y: py * MK + MSY - (OY - 14) * MK } : { x: px, y: py }; },
