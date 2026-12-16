@@ -49,6 +49,8 @@ function dragStaff(kind, task) {
   swipe(p.x, p.y, r.x + r.w / 2, r.y + r.h / 2);
   if (s.task !== task) throw new Error('끌어 놓기 실패: ' + kind + '→' + task + ' (지금 ' + s.task + ')');
 }
+function alertBtns() { frame(); return S.hits.filter(h => h.fn && h.y >= 346 && h.y + h.h <= 402 && h.x > 250).sort((a, b) => a.x - b.x); }
+function pressAlert(k) { const b = alertBtns()[k]; if (!b) throw new Error('알림 버튼 없음'); if (b.h < 40) console.log('  작은 알림 버튼', Math.round(b.w), Math.round(b.h)); tap(b.x + b.w / 2, b.y + b.h / 2); }
 const tabX = { staff: 0, score: 1, order: 2, invest: 3 };
 function tab(name) { tapHit(h => h.fn && h.y > 60 && h.y < 80 && h.x > 576 + tabX[name] * 90 && h.x < 576 + (tabX[name] + 1) * 92, name + ' 탭'); if (S.tab !== name) throw new Error('탭 안 바뀜 ' + name); }
 
@@ -56,17 +58,13 @@ shot('m1_start.png');
 tapHit(h => h.fn && h.w > 300 && h.y >= 290, '시작');
 if (S.scene !== 'play') throw new Error('시작 안 됨');
 run(1.5);
-// 1) 알바를 끌어서 실사에
-dragStaff('alba', 'count');
-console.log('끌어 놓기: 알바 → 실사 OK');
-// 2) 빈 매대(장부만 있는 칸) 누르기
+// 1) 빈 매대(장부만 있는 칸) 누르기 → 직원이 가서 셈
 const me = S.world.me;
-run(3);
 let ghost = SD.P.findIndex((p, i) => me.inv[i].ledger > 0 && me.shelfAlive(i) === 0);
 if (ghost < 0) ghost = 0;
 tapHit(h => h.slot === ghost, '빈 매대');
-if (me.countPriority !== SD.P[ghost].category) throw new Error('실사 우선 안 바뀜');
-console.log('매대 누르기:', SD.P[ghost].name, '→ 그 줄부터 실사 OK');
+if (me.countingCats()[0] !== SD.P[ghost].category) throw new Error('실사 안 보냄');
+console.log('매대 누르기:', SD.P[ghost].name, '→ 직원이 세러 감 OK');
 shot('m2_tap_shelf.png');
 // 3) 직원 눌러서 고르고 칸 누르기
 run(1);
@@ -103,20 +101,33 @@ tapHit(h => h.fn && h.x > 700 && h.x < 760 && h.y < 120 && h.w === 100, '줄 +20
 shot('m10_order_cat.png');
 tapHit(h => h.fn && h.x > 770 && h.y < 70, '닫기');
 if (S.scene !== 'play') throw new Error('발주서 안 닫힘');
-// 7) 하루 끝까지
-for (let k = 0; k < 3000 && S.scene === 'play'; k++) { run(0.5); if (S.world.t > 690 && S.world.t < 693) shot('m11_midday.png'); }
+// 7) 오후 휴식 → 진열, 저녁 유통기한 알림 → 마감 할인
+for (let k = 0; k < 3000 && S.scene === 'play' && S.world.t < 14 * 60; k++) { run(0.5); if (S.world.t > 690 && S.world.t < 693) shot('m11_midday.png'); }
+dragStaff('alba', 'rest');
+run(5); shot('m11b_rest.png');
+dragStaff('alba', 'shelve');
+for (let k = 0; k < 3000 && S.scene === 'play' && !(me.alert() && me.alert().type === 'expire'); k++) run(0.5);
+if (!me.alert() || me.alert().type !== 'expire') throw new Error('유통기한 알림 안 뜸');
+shot('m11c_expire.png');
+pressAlert(0);
+if (me.discChoice[S.world.day] !== 'yes') throw new Error('마감 할인 안 됨');
+for (let k = 0; k < 3000 && S.scene === 'play'; k++) run(0.5);
 if (S.scene !== 'dayEnd') throw new Error('하루가 안 끝남: ' + S.scene);
 shot('m12_dayend.png');
 for (let d = 1; d < 5; d++) {
   tapHit(h => h.fn && h.w === 320, '다음 날');
   if (S.scene !== 'play') throw new Error('다음 날 안 됨');
   run(0.5);
-  dragStaff('alba', 'check');
+  const a0 = me.alert();
+  if (a0 && a0.type === 'check' && !a0.by) {
+    if (d === 1) shot('m12b_check.png');
+    pressAlert(0);
+    if (!me.helper('check')) throw new Error('검수 안 보냄');
+  }
   for (let k = 0; k < 3000 && S.scene === 'play'; k++) {
     run(0.5);
-    const a = me.staff.find(s => s.kind === 'alba');
-    if (a.task === 'check' && a.doneSaid === S.world.day) dragStaff('alba', 'waste');
-    else if (a.task === 'waste' && a.doneWaste === S.world.day) dragStaff('alba', 'shelve');
+    const a = me.alert();
+    if (a && a.type === 'expire') pressAlert(d % 2 ? 0 : 1);
   }
 }
 if (S.scene !== 'result') throw new Error('결과 화면 아님: ' + S.scene);

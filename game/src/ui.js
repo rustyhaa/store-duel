@@ -14,8 +14,7 @@ var GAME = (function () {
   };
   var FONT = 'Pretendard, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif';
   var TASKS = [
-    { id: 'counter', name: '계산' }, { id: 'shelve', name: '진열' }, { id: 'check', name: '검수' },
-    { id: 'count', name: '실사' }, { id: 'waste', name: '폐기' }, { id: null, name: '대기' }
+    { id: 'counter', name: '계산' }, { id: 'shelve', name: '진열' }, { id: 'rest', name: '휴식' }
   ];
   var DOW = ['일', '월', '화', '수', '목', '금', '토'];
   var WNAME = { sun: '맑음', cloud: '흐림', rain: '비', heat: '폭염', cold: '한파' };
@@ -28,11 +27,12 @@ var GAME = (function () {
   };
   var HINTS = [   // 첫날만 나오는 안내(문자중계 위 줄)
     { t: 420, text: '아침엔 어제 들어온 물건이 없어요. 알바는 진열 중. 매대가 빈 칸을 찾아보세요.' },
-    { t: 470, text: '빈 칸 아래 빨간 "장부 N"은 시스템이 아직 있다고 믿는 수량이에요. 진짜 있는지는 실사로 알 수 있어요.' },
-    { t: 540, text: '직원을 끌어다 "실사" 칸에 놓거나, 빈 매대를 눌러 그 줄부터 세게 하세요.' },
+    { t: 470, text: '빈 칸 아래 빨간 "장부 N"은 시스템이 아직 있다고 믿는 수량이에요. 빈 매대를 누르면 직원이 가서 세요.' },
+    { t: 530, text: '직원 머리 위 막대는 기력이에요. 일하면 줄고, 휴식 칸에 놓으면 다시 차요.' },
     { t: 570, text: '오전 10시에 발주가 마감돼요. 추천 수량은 날씨를 몰라요. 발주서에서 내일 예보를 보고 고쳐요.' },
     { t: 660, text: '점심 피크가 와요. 줄이 6명이 되면 손님이 그냥 나가요. 계산대는 두 자리예요.' },
-    { t: 900, text: '내일 아침엔 물건이 들어와요. 검수를 안 하면 안 온 물건 값도 그대로 내요.' }
+    { t: 840, text: '점심이 지나 한가해요. 지친 직원은 잠깐 휴식 칸에 놓아도 돼요.' },
+    { t: 960, text: '내일 아침 입고 차가 오면 여기에 알림이 떠요. 검수를 안 보내면 안 온 물건 값도 그대로 내요.' }
   ];
 
   var cv, ctx, dpr = 1, scale = 1, offX = 0, offY = 0, CW = 0, CH = 0;
@@ -151,7 +151,6 @@ var GAME = (function () {
       if (!S.tick || big || !S.tick.big || S.realT - S.tick.at > 3.5) S.tick = item;
       if (e.type === 'found') popupAtSku(e.sku, '장부 ' + e.before + ' · 실제 ' + e.real, '실사로 찾았어요. 장부를 고쳤어요', 'red');
       if (e.type === 'caught') popupAt(OX + L.dock.x * T + 90, OY + L.dock.y * T - 70, P[e.sku].name + ' ' + e.ordered + '개 중 ' + e.got + '개', '검수로 잡았어요. 그만큼 돈을 안 내요', 'red');
-      if (e.type === 'complaint') popupAtSku(e.sku, '유통기한 지난 상품', '손님 항의 · 보상 30,000원', 'red');
     }
   }
   function popupAtSku(i, text, sub, kind) {
@@ -183,7 +182,7 @@ var GAME = (function () {
     S.world.nextDay(); S.scene = 'play'; S.hint = null; S.popups = [];
     dayBanner();
     var w = S.world, n = w.me.deliv.length;
-    say((w.day + 1) + '일째. 아침에 ' + n + '줄이 들어왔어요. 검수할지 바로 진열할지는 점장님 몫이에요.', 'info');
+    say((w.day + 1) + '일째. 아침에 ' + n + '줄이 들어왔어요.', 'info');
   }
 
   // ---------- 점수 ----------
@@ -255,8 +254,36 @@ var GAME = (function () {
   function fmtDur(m) { m = Math.max(0, Math.round(m)); var h = Math.floor(m / 60); return (h ? h + '시간 ' : '') + (m % 60) + '분'; }
   function setSpeed(v) { if (S.scene === 'play') S.speed = v; }
 
+  // 알림: 입고 차(검수 보내기) · 유통기한(마감 할인/폐기). 있을 때만 안내 줄 자리에 뜸
+  function alertInfo() {
+    var me = S.world.me, a = me.alert();
+    if (!a || S.scene !== 'play') return null;
+    if (a.type === 'check') {
+      if (a.by) return { text: subj(a.by) + ' 검수 중이에요 · 남은 ' + a.left + '줄', btns: [] };
+      return { text: '입고 차가 왔어요 · 검수 전 ' + a.left + '줄', btns: [['검수 보내기', function () {
+        var s2 = me.sendCheck();
+        say(s2 ? subj(s2) + ' 검수하러 갔어요.' : '보낼 사람이 없어요.', 'info');
+      }, true]] };
+    }
+    return { text: '오늘 밤 유통기한 끝 · ' + a.n + '개' + (MOB ? '' : ' (원가 ' + won(a.cost) + '원)'), btns: [
+      ['마감 할인 30%', function () { me.decideDiscount(true); }, true],
+      ['남으면 폐기', function () { me.decideDiscount(false); }, false]] };
+  }
+  function drawAlert(al, x, y, wd, h, size, bw, bh) {
+    rr(x, y, wd, h, 12, COL.yellowSoft, COL.ink, 2.5);
+    var bx = x + wd - 8;
+    for (var k = al.btns.length - 1; k >= 0; k--) {
+      var b = al.btns[k];
+      bx -= bw;
+      button(b[0], bx, y + (h - bh) / 2, bw, bh, b[1], { fill: b[2] ? COL.ink : COL.panel, color: b[2] ? '#FFFDF8' : COL.ink, size: size - 1, flat: true });
+      bx -= 8;
+    }
+    fitTxt(al.text, x + 16, y + h / 2 + size * 0.36, bx - x - 24, size, true, COL.ink);
+  }
   function drawHint() {
     var w = S.world, x = 28, y = 84, wd = SW, h = 46;
+    var al = alertInfo();
+    if (al) { drawAlert(al, x, y, wd, h, 17, 150, 34); return; }
     card(x, y, wd, h);
     var today = w.weather.actual[w.day];
     draw(SPR.weather(today, 2), x + 12, y + 7);
@@ -290,6 +317,8 @@ var GAME = (function () {
     ctx.fillRect(tx(0), ty(8) - 3, 6 * T + 3, 6);
     chip('창고', tx(0.25), ty(0.25), COL.panel);
     drawBackStock();
+    // 휴게 의자(휴식 칸 직원이 앉는 곳)
+    rr(tx(2.3), ty(7.25), 2.3 * T, 0.32 * T, 4, COL.fixture, COL.ink, 1.5);
     // 입고 문(왼쪽 벽)
     ctx.fillStyle = COL.panel; ctx.fillRect(OX - 6, ty(5.25), 6, T * 1.1);
     // 출입문(아래)
@@ -364,7 +393,7 @@ var GAME = (function () {
   function catName(id) { return CATS[CAT_IDX[id]].name; }
   function drawShelf(cat) {
     var sh = L.shelves[cat], me = S.world.me;
-    var prio = me.countPriority === cat;
+    var cc = me.countingCats(), prio = cc.indexOf(cat) >= 0, now = cc[0] === cat;
     var x, y, wd, ht;
     if (sh.kind === 'wall') { x = tx(sh.x0) + 4; y = ty(sh.y0); wd = T - 8; ht = (sh.y1 - sh.y0 + 1) * T; }
     else { x = tx(sh.x0); y = ty(sh.y) + 4; wd = (sh.x1 - sh.x0 + 1) * T; ht = T - 8; }
@@ -374,7 +403,7 @@ var GAME = (function () {
     BY_CAT[CAT_IDX[cat]].forEach(function (p) { drawSlot(p); });
     if (prio) rr(x - 4, y - 4, wd + 8, ht + 8, 7, null, COL.ink, 2), ctx.setLineDash([]);
     // 이름표
-    var label = (MOB ? catName(cat).split('·')[0] : catName(cat)) + (prio ? ' · 실사 먼저' : '');
+    var label = (MOB ? catName(cat).split('·')[0] : catName(cat)) + (prio ? (now ? ' · 실사 중' : ' · 실사 대기') : '');
     if (sh.kind === 'wall') chip(label, x - tw(label, 13 * FS, true) - 22, y - 24 * FS, COL.panel);
     else if (sh.down) chip(label, x + 2, y + ht + 4, COL.panel);
     else if (sh.y === 0) chip(label, x + 2, y + ht + 3, COL.panel);
@@ -413,14 +442,19 @@ var GAME = (function () {
     }
     // 마우스: 매대 누르면 그 줄부터 실사
     var hx = tx(s.x), hy = ty(s.y), hw = s.w * T, hh = s.vertical ? s.h * T : T;
-    hit(hx, hy, hw, hh, function () { setCountPriority(p.category); }, { slot: p.idx });
+    hit(hx, hy, hw, hh, function () { sendCount(p.category); }, { slot: p.idx });
   }
-  function setCountPriority(cat) {
+  // 매대를 누르면 직원 한 명이 가서 그 줄을 셈(이미 세는 중이면 다음 차례로)
+  function sendCount(cat) {
     var me = S.world.me;
-    me.countPriority = cat;
-    var counting = me.staff.some(function (s) { return s.task === 'count'; });
-    say(catName(cat) + ' 줄부터 실사해요.' + (counting ? '' : ' 실사 칸에 직원을 놓으면 시작해요.'), 'info');
+    if (S.scene !== 'play') return;
+    if (me.countingCats().indexOf(cat) >= 0) return;
+    var busy = me.helper('count'), s = me.sendCount(cat);
+    if (!s) { say('보낼 사람이 없어요.', 'info'); return; }
+    say(busy ? catName(cat) + ' 줄도 이어서 세요.' : subj(s) + ' ' + catName(cat) + ' 줄을 세러 갔어요.', 'info');
   }
+  function staffName(s) { return s.kind === 'manager' ? '점장' : s.kind === 'alba' ? '알바' : '단기 알바'; }
+  function subj(s) { return s.kind === 'manager' ? '점장이' : staffName(s) + '가'; }
   function slotUnderMouse(m) {
     for (var k = S.hits.length - 1; k >= 0; k--) { var h = S.hits[k]; if (h.slot != null && m.x >= h.x && m.x < h.x + h.w && m.y >= h.y && m.y < h.y + h.h) return h.slot; }
     return null;
@@ -445,7 +479,7 @@ var GAME = (function () {
       txt(l[0], x + 14 * f, y + (54 + k * 22) * f, 14 * f, false, COL.sub);
       txt(l[1], x + wd - 14 * f, y + (54 + k * 22) * f, 14 * f, true, red ? COL.red : COL.ink, 'right');
     });
-    txt((MOB ? '눌렀어요. ' : '누르면 ') + catName(p.category) + ' 줄부터 실사', x + 14 * f, y + ht - 12 * f, 12 * f, false, COL.sub);
+    txt((MOB ? '눌렀어요. 직원이 가서 이 줄을 세요' : '누르면 직원이 가서 이 줄을 세요'), x + 14 * f, y + ht - 12 * f, 12 * f, false, COL.sub);
   }
 
   // ---------- 사람 ----------
@@ -467,11 +501,18 @@ var GAME = (function () {
       draw(img, px - 24, py - 56);
       if (e.staff) {
         if (o.carry && o.carry.length) { rr(px + 6, py - 26, 20, 16, 2, COL.box, COL.ink, 1.5); }
+        energyBar(o, px - 14, py - 64, 28, MOB ? 6 : 4);
         if (S.sel === o) { ctx.strokeStyle = COL.green; ctx.lineWidth = 3; ctx.beginPath(); ctx.ellipse(px, py + 2, 22, 8, 0, 0, Math.PI * 2); ctx.stroke(); }
         if (MOB) hit(px - 36, py - 72, 72, 84, null, { staff: o }); else hit(px - 22, py - 56, 44, 58, null, { staff: o });
       }
       ctx.globalAlpha = 1;
     });
+  }
+  // 기력 막대: 평소엔 회색, 지치면 빨강. 숫자는 안 보여 줌
+  function energyBar(s, x, y, wd, h) {
+    var e = Math.max(0, Math.min(100, s.energy == null ? 100 : s.energy));
+    ctx.fillStyle = 'rgba(52,46,50,0.18)'; ctx.fillRect(x, y, wd, h);
+    ctx.fillStyle = e < C.E_TIRED ? COL.red : COL.sub; ctx.fillRect(x, y, wd * e / 100, h);
   }
   function drawBubbles() {
     var w = S.world, me = w.me;
@@ -512,22 +553,25 @@ var GAME = (function () {
       var s = me.hireTemp();
       if (s) { S.sel = s; say('단기 알바가 왔어요. 일할 칸을 눌러 주세요.', 'info'); }
     }, { fill: COL.yellowSoft, size: 14, disabled: temps >= C.TEMP_MAX || S.scene !== 'play' });
-    var sw = (wd - 36 - 5 * 10) / 6;
+    var sw = (wd - 36 - 2 * 10) / 3;
     taskRects = {};
     TASKS.forEach(function (tk, k) {
       var sx = x + 18 + k * (sw + 10), sy = y + 46, sh = 58;
       var people = me.staff.filter(function (s) { return s.task === tk.id && s.state !== 'leaving'; });
       var target = (S.sel || (S.drag && S.drag.moved)) && over(sx, sy, sw, sh);
-      rr(sx, sy, sw, sh, 9, target ? COL.greenSoft : (tk.id ? COL.panel : '#F1EDE7'), target ? COL.green : COL.ink, 2);
+      rr(sx, sy, sw, sh, 9, target ? COL.greenSoft : COL.panel, target ? COL.green : COL.ink, 2);
       txt(tk.name, sx + 12, sy + 22, 15, true);
-      txt(taskStatus(tk.id, people), sx + 12, sy + 46, 12, false, COL.sub);
+      fitTxt(taskLine(tk.id, people), sx + 12, sy + 46, sw - 24 - people.length * 32, 12, false, COL.sub);
       people.forEach(function (s, j) {
-        var hx = sx + sw - 34 - j * 30, hy = sy + 4;
-        if (S.sel === s) rr(hx - 2, hy - 2, 32, 34, 6, COL.greenSoft, COL.green, 2);
+        var hx = sx + sw - 34 - j * 32, hy = sy + 4;
+        if (S.sel === s) rr(hx - 2, hy - 2, 32, 46, 6, COL.greenSoft, COL.green, 2);
         ctx.save(); ctx.beginPath(); ctx.rect(hx, hy, 28, 30); ctx.clip();
+        if (s.errand) ctx.globalAlpha = 0.4;
         draw(SPR.char(staffKind(s), 0, 0, 2), hx - 2, hy - 2);
+        ctx.globalAlpha = 1;
         ctx.restore();
-        hit(hx, hy, 28, 30, null, { staff: s });
+        energyBar(s, hx + 1, hy + 34, 26, 4);
+        hit(hx, hy, 28, 40, null, { staff: s });
       });
       taskRects[tk.id == null ? 'idle' : tk.id] = { x: sx, y: sy, w: sw, h: sh, task: tk.id };
       hit(sx, sy, sw, sh, function () { if (S.sel) assignSel(tk.id); }, { task: tk.id, isTask: true });
@@ -540,19 +584,14 @@ var GAME = (function () {
       var empty = 0; P.forEach(function (p) { if (me.shelfAlive(p.idx) === 0) empty++; });
       return '빈 칸 ' + empty + '개';
     }
-    if (id === 'check') {
-      var left = me.deliv.filter(function (l) { return !l.checked; }).length;
-      return me.deliv.length ? (left ? '남은 ' + left + '줄' : '오늘 검수 끝') : '오늘 입고 없음';
-    }
-    if (id === 'count') {
-      var done = me.inv.filter(function (v) { return v.countedDay === d; }).length;
-      return (me.countPriority ? catName(me.countPriority).split('·')[0] + ' 먼저 · ' : '오늘 ') + done + '/' + P.length;
-    }
-    if (id === 'waste') {
-      var dead = 0; me.inv.forEach(function (v) { dead += me.dead(v.shelf) + me.dead(v.back); });
-      return dead ? '지난 상품 ' + dead + '개' : '지난 상품 없음';
-    }
-    return people.length ? '일 없이 대기 중' : '—';
+    if (id === 'rest') return people.length ? '기력 회복 중' : '쉬는 사람 없음';
+    return '';
+  }
+  // 칸 상태 뒤에 잠깐 자리를 비운 사람(검수·실사 심부름)
+  function taskLine(id, people) {
+    var base = taskStatus(id, people), away = people.filter(function (s) { return s.errand; });
+    if (!away.length) return base;
+    return base + ' · ' + away.map(function (s) { return staffName(s) + ' ' + (s.errand.type === 'check' ? '검수' : '실사') + ' 중'; }).join(', ');
   }
   function assignSel(task) {
     var s = S.sel || (S.drag && S.drag.s); if (!s) return;
@@ -561,7 +600,7 @@ var GAME = (function () {
     if (!me.assign(s, task)) { say('계산대는 두 자리뿐이에요. 키오스크를 들이면 한 자리가 더 생겨요.', 'info'); return; }
     var who = s.kind === 'manager' ? '점장을' : s.kind === 'alba' ? '알바를' : '단기 알바를';
     var tname = TASKS.filter(function (t) { return t.id === task; })[0].name;
-    say(who + ' ' + tname + (task ? '에 놓았어요.' : '로 뺐어요.') + (task === 'count' && !me.countPriority ? ' 빈 매대를 누르면 그 줄부터 세요.' : ''), 'info');
+    say(who + ' ' + tname + '에 놓았어요.', 'info');
     S.sel = null;
   }
   function drawDragGhost() {
@@ -771,11 +810,12 @@ var GAME = (function () {
     if (st.found) out.push('실사로 장부 어긋남 ' + st.found + '건을 찾아 고쳤어요(' + st.foundUnits + '개).');
     if (st.caught) out.push('검수로 안 온 물건 ' + st.caught + '줄을 잡았어요. 그만큼 돈을 안 냈어요.');
     if (st.missBilled) out.push('검수 안 한 줄 중 안 온 물건 값 ' + won(st.missBilled) + '원을 그대로 냈어요.');
-    if (st.complaints) out.push('유통기한 지난 상품 항의 ' + st.complaints + '건(보상 ' + won(st.complaintCost) + '원).');
+    if (st.discUnits) out.push('마감 할인으로 ' + st.discUnits + '개를 팔았어요.');
+    if (st.wasteUnits) out.push('문 닫고 폐기 ' + st.wasteUnits + '개(원가 ' + won(st.waste) + '원).');
     if (st.crossOut) out.push('못 사고 길 건너로 간 손님 ' + st.crossOut + '명, 건너온 손님 ' + st.crossIn + '명.');
     if (st.lostQueue) out.push('줄이 길어 그냥 나간 손님 ' + st.lostQueue + '명.');
     if (!out.length) out.push('조용한 하루였어요.');
-    return out.slice(0, 4);
+    return out.slice(0, 5);
   }
   function drawDayEnd() {
     var w = S.world, me = w.me, ai = w.ai, d = w.day;
@@ -838,14 +878,13 @@ var GAME = (function () {
     var leaks = [
       ['폐기', sumStat(me, 'waste'), '유통기한이 지나 버린 상품'],
       ['안 온 물건 값', sumStat(me, 'missBilled'), '검수를 안 한 날 청구서대로 낸 돈'],
-      ['항의 보상', sumStat(me, 'complaintCost'), '폐기 정리가 밀려 매대에 남은 지난 상품'],
       ['분실', sumStat(me, 'shrink'), '어느새 사라진 상품']
     ].sort(function (a, b) { return b[1] - a[1]; });
     lines.push('가장 많이 샌 돈: ' + leaks[0][0] + ' ' + won(leaks[0][1]) + '원(' + leaks[0][2] + ').');
     var field;
     if (hrs >= 6 && !foundEv) field = '현장에서는 장부엔 있는데 매대가 빈 품목을 따로 뽑아 실사부터 합니다. 자동 발주는 장부를 믿기 때문이에요.';
     else if (leaks[0][0] === '안 온 물건 값') field = '현장에서는 입고 때 수량을 확인하고, 안 온 건 그 자리에서 청구에서 뺍니다.';
-    else if (leaks[0][0] === '폐기' || leaks[0][0] === '항의 보상') field = '현장에서는 유통기한이 짧은 상품을 시간대별로 확인하고, 폐기 등록까지 해야 장부가 맞습니다.';
+    else if (leaks[0][0] === '폐기') field = '현장에서는 유통기한이 다가오는 상품을 저녁에 할인해 팔고, 진열할 때 오래된 걸 앞으로 둡니다.';
     else field = '현장에서는 비 예보가 나오면 전날 발주에 우산·컵라면을 미리 늘립니다. 오늘 비가 와도 오늘 발주는 내일 들어오니까요.';
     var grid = w.weather.actual.map(function (k) { return { sun: '☀️', cloud: '☁️', rain: '🌧️', heat: '🔥', cold: '🥶' }[k]; }).join('');
     var res = me.stats.map(function (s, d) { return me.profit(d) >= ai.profit(d) ? '🟩' : '🟧'; }).join('');
@@ -962,9 +1001,9 @@ var GAME = (function () {
     // 하는 법
     txt('하는 법', x + 40, y + 400, 17, true);
     var how = [
-      '직원을 끌어다 계산·진열·검수·실사·폐기에 놓아요. 사람은 둘, 일은 다섯이에요.',
+      '직원을 끌어다 계산·진열·휴식에 놓아요. 일하면 기력이 줄어요.',
       '오전 10시까지 발주서를 고치면 다음 날 아침에 들어와요. 추천 수량은 날씨를 몰라요.',
-      '매대는 비었는데 장부엔 남아 있다면? 실사로 확인해요. 자동 발주는 장부를 믿어요.'
+      '입고 차·유통기한 알림이 뜨면 검수를 보내거나 마감 할인을 정해요. 빈 매대를 누르면 실사해요.'
     ];
     how.forEach(function (s, k) {
       rr(x + 40, y + 418 + k * 52, 34, 34, 8, COL.greenSoft, COL.green, 2);
@@ -1086,6 +1125,8 @@ var GAME = (function () {
   }
   function mHint() {
     var w = S.world, x = 8, y = 350, wd = 562, h = 46;
+    var al = alertInfo();
+    if (al) { drawAlert(al, x, y - 2, wd, h + 4, 16, al.btns.length > 1 ? 136 : 150, 42); return; }
     card(x, y, wd, h);
     var today = w.weather.actual[w.day];
     draw(SPR.weather(today, 2), x + 8, y + 7);
@@ -1129,22 +1170,25 @@ var GAME = (function () {
       var sx = x + 12 + (k % 2) * (sw + 8), sy = y + Math.floor(k / 2) * (sh + 8);
       var people = me.staff.filter(function (s) { return s.task === tk.id && s.state !== 'leaving'; });
       var target = (S.sel || (S.drag && S.drag.moved)) && over(sx, sy, sw, sh);
-      rr(sx, sy, sw, sh, 9, target ? COL.greenSoft : (S.sel ? '#FBF8F2' : (tk.id ? COL.panel : '#F1EDE7')), target || S.sel ? COL.green : COL.ink, 2);
+      rr(sx, sy, sw, sh, 9, target ? COL.greenSoft : (S.sel ? '#FBF8F2' : COL.panel), target || S.sel ? COL.green : COL.ink, 2);
       txt(tk.name, sx + 12, sy + 26, 18, true);
-      fitTxt(taskStatus(tk.id, people), sx + 12, sy + 50, sw - 20, 15, false, COL.sub);
+      fitTxt(taskLine(tk.id, people), sx + 12, sy + 50, sw - 20, 15, false, COL.sub);
       people.forEach(function (s, j) {
         var hx = sx + sw - 34 - j * 30, hy = sy + 4;
-        if (S.sel === s) rr(hx - 2, hy - 2, 32, 34, 6, COL.greenSoft, COL.green, 2);
+        if (S.sel === s) rr(hx - 2, hy - 2, 32, 42, 6, COL.greenSoft, COL.green, 2);
         ctx.save(); ctx.beginPath(); ctx.rect(hx, hy, 28, 30); ctx.clip();
+        if (s.errand) ctx.globalAlpha = 0.4;
         draw(SPR.char(staffKind(s), 0, 0, 2), hx - 2, hy - 2);
+        ctx.globalAlpha = 1;
         ctx.restore();
+        energyBar(s, hx + 1, hy + 32, 26, 4);
         hit(hx - 2, hy - 4, 32, 44, null, { staff: s });
       });
       taskRects[tk.id == null ? 'idle' : tk.id] = { x: sx, y: sy, w: sw, h: sh, task: tk.id };
       hit(sx, sy, sw, sh, function () { if (S.sel) assignSel(tk.id); }, { task: tk.id, isTask: true });
     });
     var temps = me.staff.filter(function (s) { return s.kind === 'temp'; }).length;
-    var by = y + 3 * (sh + 8) + 2;
+    var by = y + 2 * (sh + 8) + 2;
     if (S.sel) {
       rr(x + 12, by, wd - 24, 50, 10, COL.greenSoft);
       txt('일할 칸을 누르세요', x + wd / 2, by + 32, 17, true, COL.green, 'center');
@@ -1383,9 +1427,9 @@ var GAME = (function () {
       txt(WNAME[k], cx + 49, 236, 16, true, COL.ink, 'center');
     });
     txt('하는 법', 28, 276, 17, true);
-    ['직원을 끌어다 계산·진열·검수·실사·폐기에 놓아요.',
+    ['직원을 끌어다 계산·진열·휴식에 놓아요.',
       '오전 10시까지 발주서를 고치면 다음 날 아침에 들어와요.',
-      '매대는 비었는데 장부엔 남아 있으면 실사로 확인해요.'].forEach(function (s, k) {
+      '알림이 뜨면 검수·마감 할인을 정하고, 빈 매대는 눌러서 실사해요.'].forEach(function (s, k) {
       var ly = 306 + k * 34;
       rr(26, ly - 21, 28, 28, 7, COL.greenSoft, COL.green, 2);
       txt(String(k + 1), 40, ly - 1, 16, true, COL.green, 'center');

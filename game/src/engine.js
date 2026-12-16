@@ -10,24 +10,33 @@ var SD = (function () {
     DEMAND_SCALE: 2.2,            // 상품표 demand(게임 단위) × 이 값 = 하루 판매 개수
     ITEMS_PER_CUSTOMER: 1.3,
     CUST_SPEED: 0.5,              // 칸/분
-    STAFF_SPEED: 1.0,
+    STAFF_SPEED: 2.0,
     CASH_BASE: 1.6, CASH_PER_ITEM: 0.45,   // 계산 시간(분)
     KIOSK_SLOW: 1.5,
     SHELVE_MIN: 0.35,             // 1개 진열
     CARRY: 30,                    // 카트 한 번에 싣는 개수
-    COUNT_MIN: 2.6,               // 실사 1품목
+    COUNT_MIN: 1.5,               // 실사 1품목
     CHECK_MIN: 1.4,               // 검수 1줄
-    WASTE_MIN: 0.3,               // 폐기 1개
     QUEUE_MAX: 6,                 // 줄이 이만큼이면 안 서고 나감
     WAGE: 10320,                  // 시급(2026 최저임금)
     TEMP_SHIFT: 240,              // 단기 알바 4시간
     TEMP_MAX: 2,
     KIOSK_FEE: 30000, CCTV_FEE: 15000,   // 하루 사용료
     START_CASH: 3000000,
-    COMPLAINT: 30000,             // 유통기한 지난 상품을 손님이 집었을 때 보상
     SHRINK_P: { '낮음': 0.03, '중간': 0.08, '높음': 0.18 },
     MISS_P: 0.07,                 // 입고 누락: 발주 한 줄이 통째로 안 옴
-    CROSS_P: 0.5                  // 못 사고 나간 손님이 길 건너 가게로 가는 비율
+    CROSS_P: 0.5,                 // 못 사고 나간 손님이 길 건너 가게로 가는 비율
+    // 기력: 일하면 줄고 휴식 칸에서 참. 밤새 조금 회복.
+    E_WORK: 0.08, E_IDLE: 0.025, E_REST: 1.0, E_NIGHT: 65,
+    PERISH_TGT: 1.0,              // 신선식품 추천 발주 = 예상 판매 × 이 값
+    E_SLOW: 50, E_FLOOR: 0.5,                   // 이 밑이면 일이 느려짐
+    E_TIRED: 35,                  // 이 밑이면 진열 때 선입선출을 빼먹고, 검수에서 누락을 놓침
+    E_SPENT: 25,                  // 이 밑이면 계산 때 가끔 안 찍음(분실·장부 어긋남)
+    CHECK_SLIP: 0.65, SCAN_SLIP: 0.05,
+    CHECK_UNTIL: 12 * 60,         // 검수 알림은 정오까지
+    DISC_T: 19 * 60, DISC_LAST: 21 * 60,   // 마감 할인 알림이 뜨는 시각, 고르지 않으면 폐기로 정해지는 시각
+    DISC: 0.3,                    // 마감 할인율
+    DEAL_PULL: 1.0               // 할인 상품 1개당 할인 보고 오는 손님 기대 수
   };
 
   // ---------- 난수 ----------
@@ -256,7 +265,9 @@ var SD = (function () {
     this.stats = [];
     this.events = [];
     this.track = [];           // 30분마다 장부·매대 기록
-    this.countPriority = null; // 실사 먼저 볼 카테고리
+    this.countQueue = [];      // 매대를 눌러 실사 보낸 카테고리(차례대로)
+    this.disc = {};            // 오늘 마감 할인 중인 품목
+    this.discChoice = {};      // 날짜 → 'yes'(마감 할인) / 'no'(남으면 폐기)
     this.nextId = 1;
     this.regs = [{ busy: null, t: 0 }, { busy: null, t: 0 }, { busy: null, t: 0 }];
     this.shrinkPlan = [];
@@ -287,27 +298,29 @@ var SD = (function () {
         if (k < p.cap) v.shelf.push(exp); else v.back.push(exp);
       }
       v.ledger = n;
+      v.shelf.sort(function (a, b) { return b - a; });
     });
     // 전 점장이 남긴 장부 오류: 장부엔 있는데 실물은 없음(같은 날이면 모두 같음)
     var r = rng(this.w.seed + ':ghost');
-    var picks = [P.filter(function (p) { return p.category === 'rice'; }), P.filter(function (p) { return p.category === 'drink'; }),
-      P.filter(function (p) { return p.category === 'instant'; })];
+    var picks = ['rice', 'drink', 'instant', 'liquor', 'snack'].map(function (cat) {
+      return P.filter(function (p) { return p.category === cat && p.base >= 8; });
+    });
     picks.forEach(function (list) {
       var p = r.pick(list), v = self.inv[p.idx];
       v.shelf = []; v.back = [];
       v.ledger = Math.max(5, Math.round(p.base * 0.9));
     });
     this.stats[0] = this.newStats();
-    if (this.ai) this.hireDefault(); else this.hireDefault();
+    this.hireDefault();
   };
   SP.hireDefault = function () {
-    this.addStaff('manager', this.ai ? 'counter' : 'counter');
-    this.addStaff('alba', this.ai ? 'waste' : 'shelve');
+    this.addStaff('manager', 'counter');
+    this.addStaff('alba', 'shelve');
   };
   SP.addStaff = function (kind, task) {
     var s = { id: this.nextId++, kind: kind, task: task || null, x: L.back.x - this.staff.length * 0.6, y: L.back.y,
       path: [], state: 'idle', timer: 0, carry: [], carryCat: null, target: null, hiredAt: this.w.t, until: null,
-      reg: -1, anim: 0, bubble: null };
+      reg: -1, anim: 0, bubble: null, energy: 100, errand: null };
     if (kind === 'temp') s.until = this.w.t + C.TEMP_SHIFT;
     this.staff.push(s);
     return s;
@@ -321,13 +334,103 @@ var SD = (function () {
     return s;
   };
   SP.assign = function (s, task) {
+    if (task !== 'counter' && task !== 'shelve' && task !== 'rest') task = null;
     if (task === 'counter') {
       var onCounter = this.staff.filter(function (o) { return o !== s && o.task === 'counter'; }).length;
       if (onCounter >= L.registers.length) return false;
     }
     this.dropCarry(s);
+    s.errand = null;
     s.task = task; s.state = 'idle'; s.path = []; s.timer = 0; s.target = null; s.reg = -1;
     return true;
+  };
+  // ---------- 잠깐 다녀오는 일(검수·실사) ----------
+  // 진열 중인 사람 → 쉬는 사람 → 배치 안 된 사람 → 계산대 순으로, 그 안에선 기력 많은 사람
+  SP.pickHelper = function () {
+    var order = ['shelve', 'rest', null, 'counter'], best = null, bk = 9;
+    this.staff.forEach(function (s) {
+      if (s.state === 'leaving' || s.errand) return;
+      var k = order.indexOf(s.task); if (k < 0) k = 2;
+      if (k < bk || (k === bk && s.energy > best.energy)) { bk = k; best = s; }
+    });
+    return best;
+  };
+  SP.helper = function (type) { return this.staff.filter(function (s) { return s.errand && s.errand.type === type; })[0] || null; };
+  SP.startErrand = function (s, errand) {
+    this.dropCarry(s);
+    s.errand = errand; s.state = 'idle'; s.path = []; s.timer = 0; s.target = null;
+    if (s.task === 'counter') s.reg = -1;
+  };
+  SP.endErrand = function (s) { s.errand = null; s.state = 'idle'; s.path = []; s.timer = 0; s.target = null; };
+  SP.sendCheck = function () {
+    if (this.helper('check') || !this.deliv.some(function (l) { return !l.checked; })) return null;
+    var s = this.pickHelper(); if (!s) return null;
+    this.startErrand(s, { type: 'check' });
+    return s;
+  };
+  SP.sendCount = function (cat) {
+    var h = this.helper('count');
+    if (h) {
+      if (h.errand.cat !== cat && this.countQueue.indexOf(cat) < 0) this.countQueue.push(cat);
+      return h;
+    }
+    var s = this.pickHelper(); if (!s) return null;
+    this.startErrand(s, { type: 'count', cat: cat, done: {} });
+    return s;
+  };
+  // 손님 장바구니·직원 카트에 들린 것(실사 때 같이 셈)
+  SP.inHand = function (i) {
+    var n = 0;
+    this.customers.forEach(function (c) { c.got.forEach(function (g) { if (g.i === i) n++; }); });
+    this.staff.forEach(function (s) { (s.carry || []).forEach(function (g) { if (g.i === i) n++; }); });
+    return n;
+  };
+  SP.countingCats = function () {
+    var h = this.helper('count');
+    return (h ? [h.errand.cat] : []).concat(this.countQueue);
+  };
+  // 화면 위 알림(검수·마감 할인). 한 번에 하나
+  SP.alert = function () {
+    var w = this.w, t = w.t, d = w.day;
+    if (t >= C.DISC_T && !this.discChoice[d]) {
+      var ex = this.expiring();
+      if (ex.n) return { type: 'expire', n: ex.n, cost: ex.cost, items: ex.items };
+    }
+    var left = this.deliv.filter(function (l) { return !l.checked; }).length;
+    var h = this.helper('check');
+    if (left && (t < C.CHECK_UNTIL || h)) return { type: 'check', left: left, total: this.deliv.length, by: h };
+    return null;
+  };
+  // 오늘 밤 유통기한이 끝나는 것
+  SP.expiring = function () {
+    var d = this.w.day, out = [], n = 0, cost = 0;
+    for (var i = 0; i < P.length; i++) {
+      var v = this.inv[i], k = 0;
+      for (var a = 0; a < v.shelf.length; a++) if (v.shelf[a] === d) k++;
+      for (a = 0; a < v.back.length; a++) if (v.back[a] === d) k++;
+      if (k) { out.push({ i: i, n: k }); n += k; cost += k * P[i].cost; }
+    }
+    return { items: out, n: n, cost: cost };
+  };
+  // 마감 할인 고르기: yes = 30% 할인(할인 보고 오는 손님이 생김), no = 정가로 두고 남으면 폐기
+  SP.decideDiscount = function (yes, auto) {
+    var d = this.w.day;
+    if (this.discChoice[d]) return;
+    var ex = this.expiring();
+    this.discChoice[d] = yes ? 'yes' : 'no';
+    if (!yes) {
+      this.emit({ type: 'info', text: auto ? '마감 할인은 안 하기로 했어요. 밤 12시에 남은 건 폐기해요.' : '정가로 둬요. 밤 12시에 남은 건 폐기해요.' });
+      return;
+    }
+    var self = this, r = rng(this.w.seed + ':deal:' + d + ':' + (this.isPlayer ? 'p' : 'a'));
+    var list = this.w.arrivals[this.isPlayer ? 'p' : 'a'], t0 = this.w.t, span = Math.max(30, C.CLOSE - 30 - t0);
+    ex.items.forEach(function (it) {
+      self.disc[it.i] = true;
+      var k = r.poisson(it.n * C.DEAL_PULL);
+      for (var q = 0; q < k; q++) list.push({ t: t0 + r() * span, want: [it.i], look: 0, deal: true });
+    });
+    list.sort(function (a, b) { return a.t - b.t; });
+    this.emit({ type: 'disc', text: '마감 할인 시작. 오늘 밤 끝나는 ' + ex.n + '개를 30% 싸게 팔아요.' });
   };
   SP.dropCarry = function (s) {
     // 들고 있던 상자는 창고로 되돌림
@@ -339,7 +442,8 @@ var SD = (function () {
   SP.forecast = function (i) {
     var p = P[i], d = this.w.day, hist = [], w = this.w;
     // 지난 3일 판매를 날씨 영향 빼고 평균(비 온 날 많이 팔린 걸 평소 수요로 착각하지 않게)
-    for (var k = Math.max(0, d - 3); k < d; k++) if (this.sales[i][k] != null) {
+    // 하루 종일 하나도 안 팔린 날은 '없어서 못 판 날'로 보고 뺌(잘 팔리는 품목만)
+    for (var k = Math.max(0, d - 3); k < d; k++) if (this.sales[i][k] != null && !(this.sales[i][k] === 0 && p.base >= 4)) {
       var wk = w.weather.actual[k];
       hist.push(this.sales[i][k] / (wMult(p, wk) * WEATHER[wk].traffic));
     }
@@ -366,7 +470,7 @@ var SD = (function () {
     var m = 1;
     if (method === 'today') { var wt = w.weather.actual[d]; m = wMult(p, wt) * WEATHER[wt].traffic; }
     else if (method === 'forecast') { var wf = w.weather.forecast[arr] || 'cloud'; m = wMult(p, wf) * WEATHER[wf].traffic; }
-    var target = F * m * (p.perish ? 1.2 : 2.2);
+    var target = F * m * (p.perish ? C.PERISH_TGT : 2.2);
     if (!p.perish) target = Math.max(target, p.cap + F * 0.5);
     return Math.max(0, Math.round(target - Math.max(0, proj)));
   };
@@ -415,16 +519,14 @@ var SD = (function () {
   SP.startDay = function () {
     var d = this.w.day, self = this;
     this.stats[d] = this.stats[d] || this.newStats();
-    // 어제 끝으로 유통기한이 지난 것 = 폐기 손실(장부는 폐기 등록 전까지 그대로)
-    P.forEach(function (p, i) {
-      var v = self.inv[i], n = 0;
-      v.shelf.concat(v.back).forEach(function (e) { if (e === d - 1) n++; });
-      if (n) { self.st().waste += n * p.cost; self.st().wasteUnits += n; }
-    });
     this.receive();
-    // 직원 아침 위치
+    this.disc = {}; this.countQueue = [];
+    // 직원 아침 위치. 기력은 밤새 조금 참(어제 무리했으면 덜 찬 채로 출근)
     this.staff = this.staff.filter(function (s) { return s.kind !== 'temp'; });
-    this.staff.forEach(function (s, k) { s.x = L.back.x - k * 0.6; s.y = L.back.y; s.path = []; s.state = 'idle'; s.carry = []; s.reg = -1; });
+    this.staff.forEach(function (s, k) {
+      s.x = L.back.x - k * 0.6; s.y = L.back.y; s.path = []; s.state = 'idle'; s.carry = []; s.reg = -1; s.errand = null;
+      if (d > 0) s.energy = Math.min(100, s.energy + C.E_NIGHT);
+    });
     this.customers = []; this.queue = [];
     this.regs.forEach(function (R) { R.busy = null; R.t = 0; });
     if (this.kiosk) this.st().fees += C.KIOSK_FEE;
@@ -444,13 +546,19 @@ var SD = (function () {
   SP.endDay = function () {
     var d = this.w.day, self = this, st = this.st();
     P.forEach(function (p, i) { self.sales[i][d] = self.sales[i][d] || 0; });
-    // 검수 안 된 줄 중 안 온 것도 돈은 나감
-    this.deliv.forEach(function (l) { if (!l.checked && l.got < l.ordered) st.missBilled += (l.ordered - l.got) * P[l.i].cost; });
     // 문 닫을 때 남은 손님: 계산 중이던 건 계산, 나머지 장바구니는 매대로
-    var self2 = this;
-    this.regs.forEach(function (R, r) { if (R.busy) self2.checkout(R.busy, r); });
-    this.customers.forEach(function (c) { if (c.state !== 'exit' && c.got) c.got.forEach(function (g) { self2.inv[g.i].shelf.push(g.e); }); c.got = []; });
+    this.regs.forEach(function (R, r) { if (R.busy) self.checkout(R.busy, r); });
+    this.customers.forEach(function (c) { if (c.state !== 'exit' && c.got) c.got.forEach(function (g) { self.inv[g.i].shelf.push(g.e); }); c.got = []; });
     this.queue = []; this.customers = [];
+    // 검수 안 된(또는 검수에서 놓친) 줄 중 안 온 것도 돈은 나감
+    this.deliv.forEach(function (l) { if ((!l.checked || l.slipped) && l.got < l.ordered) st.missBilled += (l.ordered - l.got) * P[l.i].cost; });
+    // 오늘 밤 유통기한 끝 → 폐기 등록(장부에서도 빠짐)
+    P.forEach(function (p, i) {
+      var v = self.inv[i], n = 0;
+      [v.shelf, v.back].forEach(function (lots) { for (var k = lots.length - 1; k >= 0; k--) if (lots[k] <= d) { lots.splice(k, 1); n++; } });
+      if (n) { st.waste += n * p.cost; st.wasteUnits += n; v.ledger = Math.max(0, v.ledger - n); }
+    });
+    if (st.wasteUnits) this.emit({ type: 'info', text: '문 닫고 폐기 ' + st.wasteUnits + '개(원가 ' + won(st.waste) + '원)를 정리했어요.' });
     if (this.ai) this.aiNight();
   };
   SP.profit = function (d) {
@@ -483,6 +591,13 @@ var SD = (function () {
       }
       if (gone) st.shrink += gone * P[e.i].cost;
     }
+    // 마감 할인: AI는 바로 정하고, 플레이어가 안 고르면 21시에 '남으면 폐기'로
+    var dd = w.day;
+    if (!this.discChoice[dd] && t >= C.DISC_T) {
+      if (!this.expiring().n) this.discChoice[dd] = 'none';
+      else if (this.ai) this.aiDiscount();
+      else if (t >= C.DISC_LAST) this.decideDiscount(false, true);
+    }
     // 손님 도착
     var arr = w.arrivals[this.isPlayer ? 'p' : 'a'];
     while (arr.length && arr[0].t <= t) this.spawn(arr.shift());
@@ -492,18 +607,23 @@ var SD = (function () {
     this.tickRegisters(dt);
   };
   SP.takeAlive = function (lots) {
-    // 오래된 것부터(선입선출), 유통기한 지난 건 안 집음. 집은 상품의 유통기한(없으면 null)
-    var d = this.w.day, best = -1;
-    for (var i = 0; i < lots.length; i++) if (lots[i] >= d && (best < 0 || lots[i] < lots[best])) best = i;
-    if (best < 0) return null;
-    return lots.splice(best, 1)[0];
+    // 손님은 매대 맨 앞(배열 끝)부터 집음. 유통기한 지난 건 안 집음. 집은 상품의 유통기한(없으면 null)
+    var d = this.w.day;
+    for (var i = lots.length - 1; i >= 0; i--) if (lots[i] >= d) return lots.splice(i, 1)[0];
+    return null;
+  };
+  // 매대에 놓기: 기력 있는 직원은 오래된 걸 앞으로(선입선출), 지친 직원은 새 걸 그냥 앞에
+  SP.place = function (lots, e, s) {
+    if (s && s.energy < C.E_TIRED) { lots.push(e); return; }
+    var k = 0; while (k < lots.length && lots[k] >= e) k++;
+    lots.splice(k, 0, e);
   };
 
   // ---------- 손님 ----------
   SP.spawn = function (a) {
     var c = { id: this.nextId++, want: a.want.slice(), orig: a.want.slice(), got: [], x: L.door.x + (this.r() - 0.5) * 0.8, y: L.door.y,
       path: [], state: 'in', timer: 0, failed: 0, look: a.look, cross: !!a.cross, bubble: null, anim: this.r() * 4,
-      wanted: a.want.length };
+      wanted: a.want.length, deal: !!a.deal };
     if (a.cross) {
       this.st().crossIn++; c.bubble = { text: '건너편엔 없더라고요', until: this.w.t + 25 };
       if (this.isPlayer && !(this.lastCrossMsg > this.w.t - 40)) {
@@ -546,21 +666,18 @@ var SD = (function () {
   };
   SP.pick = function (c) {
     var i = c.want.shift(), p = P[i], v = this.inv[i], st = this.st();
+    if (c.deal) {   // 할인 보고 온 손님: 있으면 사고, 없으면 조용히 감
+      var de = this.takeAlive(v.shelf);
+      if (de != null) { c.got.push({ i: i, e: de, disc: !!this.disc[i] && de <= this.w.day }); c.path = route(c, { x: L.queue.x + Math.min(this.queue.length, C.QUEUE_MAX - 1) * L.queue.dx, y: L.queue.y }); c.state = 'toQueue'; }
+      else { c.state = 'exit'; c.path = route(c, L.door); c.path.push({ x: L.door.x, y: 12.6 }); }
+      return;
+    }
     st.attempts++;
     st.catAtt = st.catAtt || {}; st.catAtt[p.category] = (st.catAtt[p.category] || 0) + 1;
-    // 매대에 유통기한 지난 상품이 섞여 있으면 손님이 그걸 집을 수 있음 → 항의
-    var deadN = this.dead(v.shelf);
-    if (deadN > 0 && this.r() < 0.04 * deadN / v.shelf.length) {
-      st.complaints = (st.complaints || 0) + 1; st.complaintCost = (st.complaintCost || 0) + C.COMPLAINT;
-      c.bubble = { text: '유통기한 지났잖아요!', until: this.w.t + 30, bad: true };
-      this.emit({ type: 'complaint', sku: i, big: true, text: '손님이 유통기한 지난 ' + josa(p.name, '을', '를') + ' 들고 왔어요. 사과하고 보상 30,000원. 폐기 정리가 밀려 있어요.' });
-      c.want = []; c.got.forEach(function (g) { this.inv[g.i].shelf.push(g.e); }, this); c.got = [];
-      this.leave(c, 'angry'); return;
-    }
     var e = this.takeAlive(v.shelf);
     if (e == null) { st.catSO = st.catSO || {}; st.catSO[p.category] = (st.catSO[p.category] || 0) + 1; }
     if (e != null) {
-      c.got.push({ i: i, e: e });
+      c.got.push({ i: i, e: e, disc: !!this.disc[i] && e <= this.w.day });
     } else {
       // 결품: 같은 카테고리 대체 또는 포기
       st.stockouts++;
@@ -568,7 +685,7 @@ var SD = (function () {
       var self = this, done = false;
       if (this.r() < p.sub) {
         var ok = subs.filter(function (q) { return self.shelfAlive(q.idx) > 0; });
-        if (ok.length) { var q = ok[Math.floor(this.r() * ok.length)]; c.got.push({ i: q.idx, e: this.takeAlive(this.inv[q.idx].shelf) }); done = true; }
+        if (ok.length) { var q = ok[Math.floor(this.r() * ok.length)], qe = this.takeAlive(this.inv[q.idx].shelf); c.got.push({ i: q.idx, e: qe, disc: !!this.disc[q.idx] && qe <= this.w.day }); done = true; }
       }
       if (!done) {
         c.failed++;
@@ -587,6 +704,10 @@ var SD = (function () {
   };
   SP.leave = function (c, why) {
     var st = this.st(), self = this;
+    if (c.deal) {
+      c.got.forEach(function (g) { self.inv[g.i].shelf.push(g.e); }); c.got = [];
+      c.state = 'leave'; c.path = route(c, L.door); c.path.push({ x: L.door.x, y: 12.6 }); return;
+    }
     st.lost++;
     if (why === 'queue') {
       st.lostQueue++;
@@ -623,7 +744,8 @@ var SD = (function () {
   SP.tickRegisters = function (dt) {
     var self = this, w = this.w;
     var manned = [false, false, false];
-    this.staff.forEach(function (s) { if (s.task === 'counter' && s.state === 'work' && s.reg >= 0) manned[s.reg] = true; });
+    this.cashier = [null, null, null];
+    this.staff.forEach(function (s) { if (s.task === 'counter' && !s.errand && s.state === 'work' && s.reg >= 0) { manned[s.reg] = true; self.cashier[s.reg] = s; } });
     if (this.kiosk) manned[2] = true;
     for (var r = 0; r < 3; r++) {
       var R = this.regs[r];
@@ -638,15 +760,19 @@ var SD = (function () {
         R.busy = c; c.state = 'pay';
         var spot = r < 2 ? L.registers[r] : L.kiosk;
         c.x = spot.x; c.y = spot.y;
-        R.t = (C.CASH_BASE + C.CASH_PER_ITEM * c.got.length) * (r === 2 ? C.KIOSK_SLOW : 1);
+        R.t = (C.CASH_BASE + C.CASH_PER_ITEM * c.got.length) * (r === 2 ? C.KIOSK_SLOW : 1) / (r < 2 ? eff(this.cashier[r]) : 1);
       }
     }
   };
   SP.checkout = function (c, r) {
-    var st = this.st(), self = this;
+    var st = this.st(), self = this, cashier = this.cashier ? this.cashier[r] : null;
     c.got.forEach(function (g) {
       var i = g.i, p = P[i];
-      st.sales += p.price; st.cogs += p.cost; st.units++;
+      // 기력이 바닥난 직원은 가끔 안 찍음: 물건은 나갔는데 돈도 장부도 그대로
+      if (cashier && cashier.energy < C.E_SPENT && self.r() < C.SCAN_SLIP) { st.shrink += p.cost; st.scanSlip = (st.scanSlip || 0) + 1; return; }
+      var price = g.disc ? Math.round(p.price * (1 - C.DISC) / 10) * 10 : p.price;
+      st.sales += price; st.cogs += p.cost; st.units++;
+      if (g.disc) { st.discUnits = (st.discUnits || 0) + 1; st.discSales = (st.discSales || 0) + price; }
       self.inv[i].ledger--;
       self.sales[i][self.w.day] = (self.sales[i][self.w.day] || 0) + 1;
     });
@@ -661,18 +787,31 @@ var SD = (function () {
       var s = this.staff[k];
       s.anim += dt * 0.5;
       if (s.bubble && this.w.t > s.bubble.until) s.bubble = null;
+      // 기력: 쉬면 차고, 손이 바쁘면 많이, 자리만 지키면 조금 줄어듦
+      var busy = s.path.length > 0 || (s.state === 'work' && !(s.task === 'counter' && !s.errand && !(s.reg >= 0 && this.regs[s.reg].busy)));
+      if (s.state === 'rest') s.energy = Math.min(100, s.energy + C.E_REST * dt);
+      else s.energy = Math.max(0, s.energy - (busy ? C.E_WORK : C.E_IDLE) * dt);
       if (s.state === 'leaving') { if (move(s, C.STAFF_SPEED * dt)) this.staff.splice(k, 1); continue; }
-      if (s.path.length) { s.moving = true; if (!move(s, C.STAFF_SPEED * dt)) continue; }
+      var sp = C.STAFF_SPEED * (0.75 + 0.25 * eff(s)) * dt;
+      if (s.path.length) { s.moving = true; if (!move(s, sp)) continue; }
       s.moving = false;
+      if (s.errand) {
+        if (s.errand.type === 'check') this.doCheck(s, dt * eff(s));
+        else this.doCount(s, dt * eff(s));
+        continue;
+      }
       switch (s.task) {
         case 'counter': this.doCounter(s, dt); break;
-        case 'shelve': this.doShelve(s, dt); break;
-        case 'check': this.doCheck(s, dt); break;
-        case 'count': this.doCount(s, dt); break;
-        case 'waste': this.doWaste(s, dt); break;
+        case 'shelve': this.doShelve(s, dt * eff(s)); break;
+        case 'rest': this.doRest(s, dt); break;
         default: this.goIdle(s);
       }
     }
+  };
+  SP.doRest = function (s) {
+    var spot = { x: 2.6 + 0.6 * (s.id % 3), y: 7.0 };
+    if (dist(s, spot) > 0.1) { s.path = route(s, spot); s.state = 'walk'; return; }
+    s.state = 'rest';
   };
   SP.goIdle = function (s) {
     if (Math.abs(s.x - L.back.x) > 1.5 || Math.abs(s.y - L.back.y) > 0.3) { s.path = route(s, { x: L.back.x - 0.3 * (s.id % 4), y: L.back.y }); s.state = 'walk'; }
@@ -706,7 +845,7 @@ var SD = (function () {
       s.timer += dt;
       while (s.timer >= C.SHELVE_MIN && s.carry.length && s.carry[0].i === i) {
         if (v.shelf.length >= p.cap) { v.back.push(s.carry.shift().e); continue; }
-        s.timer -= C.SHELVE_MIN; v.shelf.push(s.carry.shift().e);
+        s.timer -= C.SHELVE_MIN; this.place(v.shelf, s.carry.shift().e, s);
       }
       if (!s.carry.length) { s.carryIdx = null; s.carryCat = null; s.timer = 0; }
       return;
@@ -745,11 +884,16 @@ var SD = (function () {
     if (dist(s, L.dock) > 0.1) { s.path = route(s, L.dock); s.state = 'walk'; return; }
     var line = null;
     for (var k = 0; k < this.deliv.length; k++) if (!this.deliv[k].checked) { line = this.deliv[k]; break; }
-    if (!line) { s.state = 'idle'; if (s.doneSaid !== this.w.day) { s.doneSaid = this.w.day; this.emit({ type: 'info', text: '검수 끝. 오늘 들어온 ' + this.deliv.length + '줄 다 확인했어요.' }); } return; }
+    if (!line) {
+      this.emit({ type: 'info', text: '검수 끝. 오늘 들어온 ' + this.deliv.length + '줄을 다 확인했어요.' });
+      this.endErrand(s); return;
+    }
     s.state = 'work'; s.timer += dt;
     if (s.timer >= C.CHECK_MIN) {
       s.timer = 0; line.checked = true;
       if (line.got < line.ordered) {
+        // 지친 직원은 빈 상자를 놓침: 확인한 줄로 넘어가지만 장부·청구는 그대로
+        if (s.energy < C.E_TIRED && this.r() < C.CHECK_SLIP) { line.slipped = true; return; }
         var diff = line.ordered - line.got;
         this.inv[line.i].ledger -= diff;
         this.st().caught++;
@@ -758,32 +902,23 @@ var SD = (function () {
       }
     }
   };
-  SP.countOrder = function () {
-    var order = CATS.map(function (c) { return c.id; });
-    if (this.countPriority) { order.splice(order.indexOf(this.countPriority), 1); order.unshift(this.countPriority); }
-    return order;
-  };
+  // 실사: 누른 매대 줄(카테고리)을 한 품목씩 세고, 다음 줄이 남았으면 이어서
   SP.doCount = function (s, dt) {
-    var d = this.w.day, self = this;
+    var d = this.w.day, er = s.errand;
     if (s.target == null) {
-      // 다음 셀 품목: 먼저 고른 카테고리 → 오늘 아직 안 센 것
-      var order = this.countOrder(), pick = null;
-      for (var a = 0; a < order.length && pick == null; a++) {
-        var list = BY_CAT[CAT_IDX[order[a]]];
-        for (var b = 0; b < list.length; b++) if (this.inv[list[b].idx].countedDay !== d) { pick = list[b].idx; break; }
+      var list = BY_CAT[CAT_IDX[er.cat]], pick = null;
+      for (var b = 0; b < list.length; b++) if (!er.done[list[b].idx]) { pick = list[b].idx; break; }
+      if (pick == null) {
+        if (this.countQueue.length) { er.cat = this.countQueue.shift(); er.done = {}; return; }
+        this.endErrand(s); return;
       }
-      if (pick == null) { s.state = 'idle'; if (s.doneCount !== d) { s.doneCount = d; this.emit({ type: 'info', text: '실사 끝. 오늘 전 품목을 다 셌어요.' }); } return; }
       s.target = pick; s.timer = 0;
       s.path = route(s, P[pick].stand); s.state = 'walk'; return;
     }
     s.state = 'work'; s.timer += dt;
     if (s.timer >= C.COUNT_MIN) {
-      var i = s.target, v = this.inv[i], real = v.shelf.length + v.back.length;
-      v.countedDay = d;
-      if (this.countPriority && P[i].category === this.countPriority) {
-        var left = BY_CAT[CAT_IDX[this.countPriority]].some(function (q) { return self.inv[q.idx].countedDay !== d; });
-        if (!left) this.countPriority = null;
-      }
+      var i = s.target, v = this.inv[i], real = v.shelf.length + v.back.length + this.inHand(i);
+      v.countedDay = d; er.done[i] = true;
       if (v.ledger !== real) {
         var diff = v.ledger - real, before = v.ledger;
         v.ledger = real;
@@ -797,42 +932,31 @@ var SD = (function () {
       s.target = null; s.timer = 0;
     }
   };
-  SP.doWaste = function (s, dt) {
-    var d = this.w.day;
-    if (s.target == null) {
-      var best = null, bn = 0;
-      for (var i = 0; i < P.length; i++) { var n = this.dead(this.inv[i].shelf); if (n > bn) { bn = n; best = i; } }
-      if (best != null) { s.target = best; s.where = 'shelf'; s.path = route(s, P[best].stand); s.state = 'walk'; return; }
-      for (i = 0; i < P.length; i++) { if (this.dead(this.inv[i].back) > 0) { best = i; break; } }
-      if (best != null) { s.target = best; s.where = 'back'; s.path = route(s, L.bin); s.state = 'walk'; return; }
-      s.state = 'idle';
-      if (s.doneWaste !== d) { s.doneWaste = d; this.emit({ type: 'info', text: '폐기 정리 끝. 매대에 지난 상품이 없어요.' }); }
-      return;
-    }
-    s.state = 'work'; s.timer += dt;
-    var v = this.inv[s.target], lots = s.where === 'shelf' ? v.shelf : v.back;
-    while (s.timer >= C.WASTE_MIN) {
-      s.timer -= C.WASTE_MIN;
-      var k = -1; for (var j = 0; j < lots.length; j++) if (lots[j] < d) { k = j; break; }
-      if (k < 0) { s.target = null; s.timer = 0; return; }
-      lots.splice(k, 1); v.ledger--;   // 폐기 등록 → 장부에서 빠짐
-    }
-  };
 
   // ---------- AI 점장 Lv2(경력 점장) ----------
   SP.aiMorning = function () {
     var alba = this.staff.filter(function (s) { return s.kind === 'alba'; })[0];
-    if (alba) this.assign(alba, 'waste');
     var m = this.staff.filter(function (s) { return s.kind === 'manager'; })[0];
     if (m) this.assign(m, 'counter');
+    if (alba) this.assign(alba, 'shelve');
+    if (this.deliv.length) this.sendCheck();   // 입고 오면 알바가 먼저 검수
   };
   SP.aiTick = function () {
     var alba = this.staff.filter(function (s) { return s.kind === 'alba'; })[0];
-    if (!alba) return;
-    // 폐기 끝나면 진열, 줄이 길면 계산대, 줄이 줄면 다시 진열
-    if (alba.task === 'waste' && alba.doneWaste === this.w.day) this.assign(alba, 'shelve');
-    if (alba.task === 'shelve' && this.queue.length >= 4 && !alba.carry.length) this.assign(alba, 'counter');
-    else if (alba.task === 'counter' && this.queue.length <= 1 && alba.state === 'work' && !this.regs[alba.reg].busy) this.assign(alba, 'shelve');
+    if (!alba || alba.errand) return;
+    var t = this.w.t, q = this.queue.length;
+    // 오후 한가할 때 알바를 잠깐 쉬게 함
+    if (alba.task === 'shelve' && t >= 14 * 60 && t < 15.5 * 60 && q <= 1 && !alba.carry.length && alba.energy < 80) { this.assign(alba, 'rest'); return; }
+    if (alba.task === 'rest' && (t >= 15.5 * 60 || q >= 3 || alba.energy >= 95)) { this.assign(alba, 'shelve'); return; }
+    // 줄이 길면 계산대, 줄이 줄면 다시 진열
+    if (alba.task === 'shelve' && q >= 4 && !alba.carry.length) this.assign(alba, 'counter');
+    else if (alba.task === 'counter' && q <= 1 && alba.state === 'work' && !this.regs[alba.reg].busy) this.assign(alba, 'shelve');
+  };
+  // 남은 시간에 팔릴 양보다 끝나는 게 확실히 많으면 할인
+  SP.aiDiscount = function () {
+    var ex = this.expiring(), self = this, share = (C.CLOSE - this.w.t) / C.DAY_MIN * 1.1, expect = 0;
+    ex.items.forEach(function (it) { expect += Math.min(it.n, self.forecast(it.i) * share); });
+    this.decideDiscount(ex.n > expect * 1.4);
   };
   SP.aiNight = function () {
     // 3일에 한 번, 문 닫고 전 품목 실사
@@ -842,6 +966,7 @@ var SD = (function () {
     }
   };
 
+  function eff(s) { return !s || s.energy >= C.E_SLOW ? 1 : C.E_FLOOR + (1 - C.E_FLOOR) * s.energy / C.E_SLOW; }
   function dist(a, b) { return Math.abs(a.x - b.x) + Math.abs(a.y - b.y); }
   function move(o, step) {
     while (step > 0 && o.path.length) {
