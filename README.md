@@ -5,7 +5,7 @@
 ## 지금 상태
 - 기획 뼈대 v0: [docs/design.md](docs/design.md)
 - 상품 구성표 초안(52개·10개 카테고리, 미검증): [docs/products.md](docs/products.md) · 원본 [data/products.json](data/products.json)
-- 화면 시안(껍데기, 로직 없음): [mockup/](mockup/) — `mockup/index.html`을 브라우저로 열면 바둑알 버전과 2D 도트 캐릭터 버전 세 화면씩을 볼 수 있습니다
+- 화면 시안(껍데기, 로직 없음): [mockup/](mockup/) — `mockup/index.html`을 브라우저로 열면 지금 기준인 v2(매장은 도트, 표·그래프는 정돈된 화면)와 지난 시안 두 벌을 볼 수 있습니다. 글꼴은 assets/fonts/의 Pretendard(SIL OFL)
 - 게임 로직: 아직 없음
 
 ## 원칙
