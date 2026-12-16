@@ -1096,7 +1096,7 @@ var GAME = (function () {
   }
   function mTicker() {
     var y = 402;
-    ctx.fillStyle = COL.panel; ctx.fillRect(-offX / scale - 2, y, CW / scale + 4, H - y + offY / scale + 4);
+    ctx.fillStyle = COL.panel; ctx.fillRect(-offX / scale - 2, y, CW / scale + 4, H - y);
     ctx.fillStyle = COL.ink; ctx.fillRect(-offX / scale - 2, y, CW / scale + 4, 2.5);
     var it = S.tick;
     if (!it) return;
