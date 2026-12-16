@@ -6,11 +6,16 @@ var SD = (function () {
   var C = {
     OPEN: 7 * 60, CLOSE: 24 * 60, DAY_MIN: 17 * 60, DAYS: 28, WEEK: 7,   // 한 판 4주, 주마다 결산
     SHUT: 22 * 60,                // 기본은 밤 10시에 문 닫음(심야 영업을 들이면 자정까지)
-    REAL_SEC_PER_DAY: 60,         // 문 연 15시간 = 실제 60초(문 닫은 밤은 건너뜀)
+    REAL_SEC_PER_DAY: 120,        // 문 연 15시간 = 실제 2분(문 닫은 밤은 건너뜀)
+    STOPS: 3,                     // 화면 손님 한 명이 들르는 매대 수(최대)
+    BROWSE: 0.8,                  // 매대 앞에서 고르는 시간(분)
+    CROWD: 10,                    // 화면 손님 한 명 = 실제 손님 10명 몫(시티즈처럼 사람 수를 줄여 보여 줌)
+    MERGE_WAIT: 60,               // 따로 오는 손님을 묶으려고 기다리는 시간(분)
+    SPRITES_H: 3,                 // 붐비는 시간에도 한 시간에 화면 손님은 이만큼까지(그만큼 한 명이 여러 명 몫)
     CUTOFF: 10 * 60,              // 발주 마감 오전 10시
     DEMAND_SCALE: 2.2,            // 상품표 demand(게임 단위) × 이 값 = 하루 판매 개수
-    ITEMS_PER_CUSTOMER: 1.3,
-    CUST_SPEED: 0.5,              // 칸/분
+    ITEMS_PER_CUSTOMER: 1.3,      // 손님 한 명이 고르는 품목 수(개수는 아래 QTY)
+    CUST_SPEED: 0.8,              // 칸/분
     STAFF_SPEED: 2.0,
     CASH_BASE: 0.6, CASH_PER_ITEM: 0.25,   // 계산 시간(분): 한 명 평균 1분 남짓   // 계산 시간(분)
     KIOSK_SLOW: 1.5,
@@ -18,8 +23,16 @@ var SD = (function () {
     CARRY: 30,                    // 카트 한 번에 싣는 개수
     COUNT_MIN: 0.25,               // 실사 1품목(바코드 찍고 세기)
     CHECK_MIN: 0.4,               // 검수 1줄(상자 수 확인)
-    QUEUE_MAX: 6,                 // 줄이 이만큼이면 안 서고 나감
+    BALK_P: 0.5,                  // 4분 넘게 기다리게 된 손님 중 그냥 나가는 비율
+    WAIT_OK: 4, WAIT_SPAN: 8,     // 계산 기다림이 4분 넘으면 손님이 돌아서기 시작, 12분이면 거의 다
+    QUEUE_MAX: 6,                 // 줄 그림에 서는 자리 수
     WAGE: 10320,                  // 시급(2026 최저임금)
+    JUHYU: 1.2,                   // 주휴수당: 주 15시간 넘게 일하는 알바는 주 40시간 기준 8시간치를 더 받음(시급 × 1.2). 하루 단기 알바는 없음
+    ROYALTY: 0.30,                // 가맹 본부 몫: 매출총이익(매출 − 상품 원가)의 30%(점주 7 : 본부 3)
+    RENT_DAY: 50000,              // 임대료: 월 150만 원 ÷ 30일(주거지 골목 점포)
+    POWER_DAY: 31700,             // 전기료: 월 95만 원(40㎡ 점포 2월 사례) ÷ 30일
+    SUPPORT_DAY: 50000,           // 가맹 본부 지원금: 월 150만 원 ÷ 30일(공개 보도의 지원 150~200만 원 중 낮은 쪽)
+    NIGHT_POWER: 1.15,            // 심야 영업이면 전기료 15% 더
     TEMP_SHIFT: 240,              // 단기 알바 4시간
     TEMP_MAX: 2,
     KIOSK_FEE: 10000, CCTV_FEE: 5000,   // 하루 사용료(월 약 30만·15만 원)
@@ -385,6 +398,10 @@ var SD = (function () {
   }
   // 밤 10시~자정: 술·라면·과자는 더 나가고 도시락·생활용품은 덜 나감
   var NIGHT_CAT = { liquor: 1.7, instant: 1.4, snack: 1.2, icecream: 1.0, drink: 0.9 };
+  // 한 번에 몇 개 사는지(카테고리 평균). 음료·술은 여러 개, 도시락·생활용품은 보통 하나
+  var QTY = { drink: 2.4, liquor: 2.4, snack: 2.2, instant: 2.2, icecream: 2.2, chilled: 2.0, rice: 1.8, fresh: 1.6, bento: 1.3, daily: 1.3 };
+  function qtyOf(p) { return QTY[p.category] || 1.8; }
+  var QTY_AVG = 2.0;
   function makeArrivals(seed, day, weather, dow, area, pm, promo) {
     var r = rng(seed + ':cust:' + day);
     var arr = [];
@@ -396,17 +413,30 @@ var SD = (function () {
         var l = p.base * wMult(p, weather, day) * dowMult(p, dow) * p.shape[h] * areaMult(p, area, dow, h + 7) * (pm ? pm[i] : 1) * (h + 7 >= 22 ? (NIGHT_CAT[p.category] || 0.6) : 1);
         lam.push(l); tot += l;
       }
-      var nCust = r.poisson(tot / C.ITEMS_PER_CUSTOMER * traffic);
-      var purposeW = lam.map(function (l, i) { return P[i].buy === '목적' ? l : l * 0.55; });
-      var impulseW = lam.map(function (l, i) { return P[i].buy === '충동' ? l : 0; });
-      for (var k = 0; k < nCust; k++) {
-        var want = [r.wpick(P, purposeW).idx];
+      // 손님 한 명 = 품목 1~2개 × 품목마다 몇 개(QTY). 화면 손님 하나는 손님 CROWD명을 묶은 것
+      // 같은 날 팔리는 개수는 그대로 두려고, 여러 개 사는 품목은 그만큼 덜 고르게 함(가중치 ÷ 평균 개수)
+      var nPeople = r.poisson(tot / C.ITEMS_PER_CUSTOMER / QTY_AVG * traffic);
+      var purposeW = lam.map(function (l, i) { return (P[i].buy === '목적' ? l : l * 0.55) / qtyOf(P[i]); });
+      var impulseW = lam.map(function (l, i) { return P[i].buy === '충동' ? l / qtyOf(P[i]) : 0; });
+      var people = [];
+      for (var k = 0; k < nPeople; k++) {
+        var part = [];
+        var one = [r.wpick(P, purposeW).idx];
         // 행사 보러 온 손님은 다른 것도 하나 더 집는 일이 많음(행사가 손님을 끄는 몫)
-        if (r() < (promo && promo[want[0]] ? C.PROMO_BASKET : 0.32)) {
+        if (r() < (promo && promo[one[0]] ? C.PROMO_BASKET : 0.32)) {
           var imp = r.wpick(P, impulseW).idx;
-          if (imp !== want[0]) want.push(imp);
+          if (imp !== one[0]) one.push(imp);
         }
-        arr.push({ t: C.OPEN + h * 60 + r() * 60, want: want, look: r() < 0.5 ? 0 : 1 });
+        one.forEach(function (i) { var q = qtyOf(P[i]), n = Math.floor(q) + (r() < q - Math.floor(q) ? 1 : 0); for (var u = 0; u < Math.max(1, n); u++) part.push(i); });
+        people.push(part);
+      }
+      // 같은 쪽 매대로 가는 사람끼리 묶음(화면 손님이 가게를 덜 헤매게)
+      people.sort(function (a, b) { var sa = P[a[0]].stand, sb = P[b[0]].stand; return (sa.x - sb.x) || (sa.y - sb.y); });
+      // 붐비는 시간엔 화면 손님 한 명이 더 많은 사람 몫을 맡음(한 시간에 화면 손님 SPRITES_H명 이하)
+      var gs = Math.max(C.CROWD, Math.ceil(people.length / C.SPRITES_H));
+      for (var g = 0; g < people.length; g += gs) {
+        var parts = people.slice(g, g + gs);
+        arr.push({ t: C.OPEN + h * 60 + r() * 60, want: [].concat.apply([], parts), parts: parts, look: r() < 0.5 ? 0 : 1 });
       }
     }
     arr.sort(function (a, b) { return a.t - b.t; });
@@ -814,6 +844,10 @@ var SD = (function () {
     var d = this.w.day, self = this;
     this.talkCd = {}; this.lastTalk = -99;
     this.stats[d] = this.stats[d] || this.newStats();
+    // 문을 열든 닫든 날마다 나가는 돈: 임대료·전기료(냉장·냉동은 밤새 돎)
+    this.stats[d].rent = C.RENT_DAY;
+    this.stats[d].power = Math.round(C.POWER_DAY * (this.closeT() > C.SHUT ? C.NIGHT_POWER : 1));
+    this.stats[d].support = C.SUPPORT_DAY;
     this.receive();
     this.disc = {}; this.countQueue = [];
     // 직원 아침 위치. 기력은 밤새 조금 참(어제 무리했으면 덜 찬 채로 출근)
@@ -822,7 +856,7 @@ var SD = (function () {
       s.x = L.back.x - k * 0.6; s.y = L.back.y; s.path = []; s.state = 'idle'; s.carry = []; s.reg = -1; s.errand = null; s.away = false;
       if (d > 0) s.energy = Math.min(100, s.energy + C.E_NIGHT + (self.perks.rest ? 15 : 0));
     });
-    this.customers = []; this.queue = [];
+    this.customers = []; this.queue = []; this.pend = null; this.recent = [];
     this.regs.forEach(function (R) { R.busy = null; R.t = 0; });
     if (this.kiosk) this.st().fees += C.KIOSK_FEE;
     if (this.cctv) this.st().fees += C.CCTV_FEE;
@@ -879,22 +913,28 @@ var SD = (function () {
     if (st.wasteUnits - before) this.emit({ type: 'info', text: '문 닫고 폐기 ' + (st.wasteUnits - before) + '개를 정리했어요.' + (st.lateWaste ? ' 냉장 상자 ' + st.lateWaste + '개는 매대에 못 넣어서 버렸어요.' : '') });
     if (this.ai) this.aiNight();
   };
+  // 가맹 본부 몫: 그날 매출총이익(매출 − 판 상품 원가)의 30%. 폐기·분실은 점주가 떠안음
+  function royalty(s) { return Math.max(0, Math.round((s.sales - s.cogs) * C.ROYALTY)); }
+  SP.royalty = function (d) { var s = this.stats[d]; return s ? royalty(s) : 0; };
   SP.profit = function (d) {
     var s = this.stats[d]; if (!s) return 0;
-    return s.sales - s.cogs - s.waste - s.shrink - s.missBilled - s.labor - s.fees - (s.intel || 0) - (s.complaintCost || 0) + (s.bonus || 0);
+    return s.sales - s.cogs - s.waste - s.shrink - s.missBilled - s.labor - s.fees - (s.intel || 0) - (s.complaintCost || 0) + (s.bonus || 0)
+      - royalty(s) - (s.rent || 0) - (s.power || 0) + (s.support || 0);
   };
   SP.totalProfit = function () { var t = 0; for (var d = 0; d < this.stats.length; d++) t += this.profit(d); return t; };
   // 주(0부터) 합계: 순이익·매출·결품률·폐기·떠난 손님
   SP.weekSum = function (wk, upTo) {
-    var o = { profit: 0, sales: 0, waste: 0, lost: 0, stockouts: 0, attempts: 0, customers: 0, days: 0 };
+    var o = { profit: 0, sales: 0, waste: 0, lost: 0, stockouts: 0, attempts: 0, customers: 0, days: 0, labor: 0, royalty: 0, rent: 0, power: 0, cogs: 0, fees: 0, support: 0 };
     var end = Math.min(wk * 7 + 7, this.stats.length) - 1;
     if (upTo != null) end = Math.min(end, upTo);
     for (var d = wk * 7; d <= end; d++) {
       var s = this.stats[d]; if (!s) continue;
       o.profit += this.profit(d); o.sales += s.sales; o.waste += s.waste; o.lost += s.lost;
       o.stockouts += s.stockouts; o.attempts += s.attempts; o.customers += s.customers; o.days++;
+      o.labor += s.labor; o.royalty += royalty(s); o.rent += s.rent || 0; o.power += s.power || 0; o.cogs += s.cogs; o.fees += (s.fees || 0) + (s.intel || 0); o.support += s.support || 0;
     }
     o.so = o.attempts ? o.stockouts / o.attempts : 0;
+    o.cost = o.labor + o.royalty + o.rent + o.power + o.fees;   // 운영 지출(원가·폐기 빼고)
     return o;
   };
   // ---------- 투자: 공사·준비 시간이 지나야 들어옴 ----------
@@ -966,7 +1006,7 @@ var SD = (function () {
     // 인건비(문 연 동안만, 밤 10시 넘으면 1.5배)
     if (open || this.customers.length) for (var k = 0; k < this.staff.length; k++) {
       var s = this.staff[k];
-      if (s.kind !== 'manager') st.labor += C.WAGE / 60 * dt * (t > C.SHUT ? C.NIGHT_PAY : 1);
+      if (s.kind !== 'manager') st.labor += C.WAGE / 60 * dt * (t > C.SHUT ? C.NIGHT_PAY : 1) * (s.kind === 'temp' ? 1 : C.JUHYU);
     }
     if (open && !this.wasOpen) this.wasOpen = true;
     if (!open && this.wasOpen) { this.wasOpen = false; this.emit({ type: 'close', text: SD_fmt(this.closeT()) + ' 문을 닫았어요. 남은 손님만 계산하고 마감해요.' }); }
@@ -998,15 +1038,27 @@ var SD = (function () {
     var ai0 = this.aisle(); if (ai0 > st.aisleMax) st.aisleMax = ai0;
     // 손님 도착
     var arr = w.arrivals[this.isPlayer ? 'p' : 'a'];
+    // 길 건너에서 넘어온 손님·마감 할인 보러 온 손님은 한 명씩 오니, 화면에선 몇 명씩 묶어 한 사람으로 보여 줌(최대 MERGE_WAIT분 기다림)
+    var pend = this.pend || (this.pend = { cross: [], deal: [] }), self = this;
+    ['cross', 'deal'].forEach(function (k) {
+      var q = pend[k];
+      if (q.length && (!open || q.length >= C.CROWD || t - q[0].t >= C.MERGE_WAIT || t >= self.closeT() - 20)) {
+        pend[k] = [];
+        if (!open) return;
+        var parts = q.map(function (x) { return x.want.slice(); });
+        self.spawn({ t: t, want: [].concat.apply([], parts), parts: parts, look: q[0].look, cross: k === 'cross', deal: k === 'deal' });
+      }
+    });
     while (arr.length && arr[0].t <= t) {
       var a = arr.shift();
+      if (open && (a.cross || a.deal) && !a.fan) { pend[a.cross ? 'cross' : 'deal'].push(a); continue; }
       if (open) { this.spawn(a); continue; }
       // 문 닫은 뒤 온 손님: 길 건너가 열려 있으면 그리로 감(심야 손님)
       var other = w.other(this);
       if (!a.cross && !a.deal && !a.moved && t < other.closeT()) {
         st.nightOut = (st.nightOut || 0) + 1;
         var ol = w.arrivals[other.isPlayer ? 'p' : 'a'];
-        ol.push({ t: t + 3, want: a.want, look: a.look, fan: a.fan, moved: true });
+        ol.push({ t: t + 3, want: a.want, parts: a.parts, look: a.look, fan: a.fan, moved: true });
         ol.sort(function (x, y) { return x.t - y.t; });
       }
     }
@@ -1033,10 +1085,65 @@ var SD = (function () {
   };
 
   // ---------- 손님 ----------
+  // 화면 손님 하나가 여러 사람 몫을 담으니, 문에서 가까운 매대부터 차례로 돌게 순서를 정함(같은 상품은 한 번에)
+  function walkOrder(want) {
+    var left = want.slice(), out = [], at = { x: L.door.x, y: L.door.y };
+    while (left.length) {
+      var bi = 0, bd = 1e9;
+      for (var k = 0; k < left.length; k++) { var s = P[left[k]].stand, d = Math.abs(s.x - at.x) + Math.abs(s.y - at.y); if (d < bd) { bd = d; bi = k; } }
+      var i = left[bi]; at = P[i].stand;
+      for (var k2 = left.length - 1; k2 >= 0; k2--) if (left[k2] === i) { out.push(i); left.splice(k2, 1); }
+    }
+    // 화면 손님은 많이 담긴 매대 STOPS곳만 들름. 나머지는 마지막 매대에서 같이 집은 셈(일행이 집어 온 것)
+    var cnt = {}, order = [];
+    out.forEach(function (i) { var k = skey(i); if (!(k in cnt)) { cnt[k] = 0; order.push(k); } cnt[k]++; });
+    if (order.length <= C.STOPS) return out;
+    var keep = order.slice().sort(function (a, b) { return cnt[b] - cnt[a] || order.indexOf(a) - order.indexOf(b); }).slice(0, C.STOPS);
+    return out.filter(function (i) { return keep.indexOf(skey(i)) >= 0; }).concat(out.filter(function (i) { return keep.indexOf(skey(i)) < 0; }));
+  }
+  function skey(i) { var s = P[i].stand; return s.x + ',' + s.y; }
+  // 줄에 선 사람 수(화면 손님마다 몇 명 몫인지 더함)
+  // 줄 끝에 서면 몇 분 기다릴지: 계산 중인 손님 남은 시간 + 줄 선 사람 몫 ÷ 사람이 있는 계산대 수
+  SP.waitMin = function () {
+    var work = 0, open = 0, per = C.CASH_BASE + C.CASH_PER_ITEM * 2.6, self = this;
+    for (var r = 0; r < 3; r++) {
+      var manned = r === 2 ? !!this.kiosk : this.staff.some(function (s) { return s.task === 'counter' && s.reg === r && !s.errand; });
+      if (manned) open++;
+      if (this.regs[r].busy) work += Math.max(0, this.regs[r].t);
+    }
+    if (!open) open = 0.5;   // 계산대가 비면 누가 올 때까지 더 기다림
+    for (var k = 0; k < this.queue.length; k++) { var q = this.queue[k]; work += C.CASH_BASE * ((q.n || 1) - (q.goneN || 0)) + C.CASH_PER_ITEM * q.got.length; }
+    return work / open;
+  };
+  // 지난 한 시간 손님 수와 계산대 수로 본 줄(대기행렬 M/M/c): 평균 줄 사람 수, 4분 넘게 기다릴 확률, 평균 기다림
+  SP.mmc = function (drop) {
+    var t = this.w.t, lam = 0, rec = this.recent || [];
+    while (rec.length && rec[0].t < t - 60) rec.shift();
+    for (var k = 0; k < rec.length; k++) lam += rec[k].n;
+    lam /= 60;
+    var cs = [], self = this;
+    for (var r = 0; r < 2; r++) { var who = this.staff.filter(function (s) { return s !== drop && s.task === 'counter' && s.reg === r && !s.errand; })[0]; if (who) cs.push(eff(who)); }
+    var per = (C.CASH_BASE + C.CASH_PER_ITEM * 2.6) * (this.perks.counter ? 0.85 : 1);
+    var mu = 0; cs.forEach(function (e) { mu += e / per; });
+    if (this.kiosk) mu += 1 / (per * C.KIOSK_SLOW);
+    if (!lam) return { lq: 0, pLong: 0, wq: 0 };
+    if (!mu || lam >= mu * 0.98) return { lq: 9, pLong: 1, wq: 15 };
+    var c = Math.max(1, cs.length + (this.kiosk ? 1 : 0)), m1 = mu / c, a = lam / m1, rho = a / c;
+    var sum = 0, f = 1; for (var k2 = 0; k2 < c; k2++) { if (k2) f *= k2; sum += Math.pow(a, k2) / f; }
+    var top = Math.pow(a, c) / (f * c) / (1 - rho), pw = top / (sum + top);
+    return { lq: pw * rho / (1 - rho), pLong: pw * Math.exp(-(mu - lam) * C.WAIT_OK), wq: pw / (mu - lam) };
+  };
+  // 지금 줄에 선 사람 수: 화면에 선 사람 + 묶음 속 사람들이 실제로 만들 줄
+  SP.lineNow = function () { return this.qPeople() + Math.round(this.mmc().lq); };
+  // 이 직원이 계산대를 떠나도 괜찮은지(남은 계산대로 줄이 1명 안쪽이면)
+  SP.canLeaveCounter = function (s) { return this.qPeople() === 0 && this.mmc(s).lq < 0.6 && !(s.reg >= 0 && this.regs[s.reg].busy); };
+  SP.qPeople = function () { var n = 0; for (var k = 0; k < this.queue.length; k++) n += this.queue[k].n || 1; return n; };
   SP.spawn = function (a) {
-    var c = { id: this.nextId++, want: a.want.slice(), orig: a.want.slice(), got: [], x: L.door.x + (this.r() - 0.5) * 0.8, y: L.door.y,
+    var parts = a.parts || [a.want];
+    var c = { id: this.nextId++, want: walkOrder(a.want), dealLeft: a.deal ? parts.map(function (x) { return x[0]; }) : null, orig: a.want.slice(), got: [], x: L.door.x + (this.r() - 0.5) * 0.8, y: L.door.y,
       path: [], state: 'in', timer: 0, failed: 0, look: a.look, cross: !!a.cross, bubble: null, anim: this.r() * 4,
-      wanted: a.want.length, deal: !!a.deal, fan: a.fan || null };
+      wanted: a.want.length, deal: !!a.deal, fan: a.fan || null,
+      n: parts.length, parts: parts.map(function (x) { return x.slice(); }), goneN: 0 };
     if (a.moved) { this.st().nightIn = (this.st().nightIn || 0) + 1; }
     if (a.cross) {
       this.st().crossIn++; c.bubble = { text: '건너편엔 없더라고요', until: this.w.t + 25 };
@@ -1045,13 +1152,14 @@ var SD = (function () {
         this.emit({ type: 'crossIn', sku: a.want[0], text: '길 건너 AI 가게에서 ' + josa(P[a.want[0]].name, '을', '를') + ' 못 찾은 손님이 넘어왔어요.' });
       }
     }
-    this.st().customers++;
+    this.st().customers += c.n;
+    (this.recent || (this.recent = [])).push({ t: this.w.t, n: c.n });
     this.customers.push(c);
     // 통로에 상자가 쌓여 있으면 그냥 돌아가는 손님이 생김
     var ai = this.w.rule('storage') ? this.aisle() : 0;
     if (ai && !a.deal && !a.fan && this.r() < Math.min(C.AISLE_MAX, ai * C.AISLE_P)) {
       if (this.isPlayer) c.bubble = { text: '통로가 막혔네…', until: this.w.t + 25, bad: true };
-      this.st().lostAisle++;
+      this.st().lostAisle += c.n;
       if (this.isPlayer && !(this.lastAisleMsg > this.w.t - 60)) { this.lastAisleMsg = this.w.t; this.emit({ type: 'aisle', text: '창고가 넘쳐 통로에 상자 ' + ai + '개가 쌓였어요. 손님이 길이 막혀 돌아갔어요.' }); }
       this.leave(c, 'aisle'); return;
     }
@@ -1068,9 +1176,15 @@ var SD = (function () {
       if (c.state === 'toShelf' || c.state === 'toQueue' || c.state === 'leave' || c.state === 'exit') {
         // 나가는 손님은 빨리 걸음(문 앞에 줄 서 보이지 않게)
         if (move(c, C.CUST_SPEED * dt * (c.state === 'exit' || c.state === 'leave' ? 2.5 : 1))) {
-          if (c.state === 'toShelf') { c.state = 'browse'; c.timer = 1.2; }
+          if (c.state === 'toShelf') { c.state = 'browse'; c.timer = C.BROWSE; }
           else if (c.state === 'toQueue') {
-            if (this.queue.length >= C.QUEUE_MAX) { this.leave(c, 'queue'); continue; }
+            // 줄이 길면 그 묶음 중 일부(넘치는 사람 수만큼)는 안 서고 나감
+            // 기다릴 시간이 WAIT_OK분을 넘으면 넘는 만큼 일부는 안 서고 나감(사람마다 따로)
+            // 묶음 속 사람들은 실제론 한 시간 안에 따로따로 오니, 그 시간대 붐빔(계산대 수 대비 손님)으로 기다릴 확률도 봄
+            var wm = this.waitMin(), left = c.n - c.goneN, mq = this.mmc();
+            var f = Math.min(0.9, Math.max((wm - C.WAIT_OK) / C.WAIT_SPAN, mq.pLong * C.BALK_P, 0)), kb = Math.floor(left * f + this.r());
+            if (kb > 0) wm = Math.max(wm, mq.wq + C.WAIT_OK);
+            if (kb > 0 && this.balk(c, kb, wm)) { this.leave(c, 'queue'); continue; }
             this.queue.push(c); c.state = 'queue';
           }
           else { this.customers.splice(k, 1); continue; }
@@ -1090,19 +1204,24 @@ var SD = (function () {
   };
   SP.pick = function (c) {
     var i = c.want.shift(), p = P[i], v = this.inv[i], st = this.st();
-    if (c.deal && !c.dealt) {   // 할인 보고 온 손님: 할인 스티커 붙은 것(오늘 밤 끝나는 것)만 사고, 없으면 조용히 감
-      c.dealt = true;
+    var dk = c.dealLeft ? c.dealLeft.indexOf(i) : -1;
+    if (dk >= 0) {   // 할인 보고 온 사람: 할인 스티커 붙은 것(오늘 밤 끝나는 것)만 사고, 없으면 그 사람은 조용히 감
+      c.dealLeft.splice(dk, 1);
       var lots = v.shelf, de = null, dd = this.w.day;
       for (var li = lots.length - 1; li >= 0; li--) if (lots[li] === dd) { de = lots.splice(li, 1)[0]; break; }
-      if (de == null || !this.disc[i]) { if (de != null) lots.push(de); c.want = []; c.state = 'exit'; c.path = exitPath(c); return; }
-      c.got.push({ i: i, e: de, disc: true });
-      if (c.want.length) { c.path = route(c, P[c.want[0]].stand); c.state = 'toShelf'; return; }
-      c.path = route(c, { x: L.queue.x + Math.min(this.queue.length, C.QUEUE_MAX - 1) * L.queue.dx, y: L.queue.y }); c.state = 'toQueue';
-      return;
+      if (de == null || !this.disc[i]) {
+        if (de != null) lots.push(de);
+        for (var pk = 0; pk < c.parts.length; pk++) if (c.parts[pk] && c.parts[pk][0] === i) {
+          var part = c.parts[pk]; c.parts[pk] = null; c.goneN++;
+          for (var u = 1; u < part.length; u++) { var at = c.want.indexOf(part[u]); if (at >= 0) c.want.splice(at, 1); }
+          break;
+        }
+      } else c.got.push({ i: i, e: de, disc: true });
+      return this.next(c, i);
     }
     var promo = this.w.promoType(i), alive0 = this.shelfAlive(i);
     // 행사 상품이 매대에 조금만 깔려 있으면 행사를 못 보고 지나치는 손님이 생김(행사로 늘어난 몫의 절반)
-    if (promo && alive0 > 0 && alive0 < P[i].cap * 0.3 && !c.fan && c.orig[0] === i && this.r() < (1 - 1 / this.w.promoDay(this.w.day)[i]) * 0.5) {
+    if (promo && alive0 > 0 && alive0 < P[i].cap * 0.3 && !c.fan && isFirst(c, i) && this.r() < (1 - 1 / this.w.promoDay(this.w.day)[i]) * 0.5) {
       st.promoMissed = (st.promoMissed || 0) + 1; st.promoMissSku = i;
       if (c.want.length) { c.path = route(c, P[c.want[0]].stand); c.state = 'toShelf'; return; }
       if (!c.got.length) { c.state = 'exit'; c.path = exitPath(c); return; }
@@ -1145,20 +1264,47 @@ var SD = (function () {
         var goP = Math.min(0.95, C.OOS_ELSE * this.w.mods(this.w.week()).oos * (promo ? 1.4 : 1));
         if (rest >= 0 && rest < goP && !c.cross) {
           c.goElse = i;
-          if (!c.got.length && c.orig && c.orig[0] === i) c.want = [];
+          // 이걸 사러 온 사람(그 사람의 첫 물건)은 나머지도 안 사고 길 건너로 감
+          var pi = -1; for (var pk = 0; pk < c.parts.length; pk++) if (c.parts[pk] && c.parts[pk][0] === i) { pi = pk; break; }
+          if (pi >= 0) this.goAcross(c, pi);
         }
         if (this.isPlayer && !c.fan && this.r() < 0.6) this.say(c, (promo ? '행사 ' : '') + josa(shortName(p), '이', '가') + ' 없네…', 'so' + i, true);
         if (promo) st.promoSO = (st.promoSO || 0) + 1;
       }
     }
+    this.next(c, i);
+  };
+  // 다음 물건으로, 다 골랐으면 줄로
+  SP.next = function (c, i) {
     if (c.want.length) {
-      c.path = route(c, P[c.want[0]].stand); c.state = 'toShelf';
+      var a = P[c.want[0]].stand, b = P[i].stand;
+      c.stops = c.stops || 1;
+      if ((a.x === b.x && a.y === b.y) || c.stops >= C.STOPS) { c.state = 'browse'; c.timer = 0.3; return; }   // 같은 매대에서 하나 더(또는 일행이 집어 옴)
+      c.stops++;
+      c.path = route(c, a); c.state = 'toShelf';
       return;
     }
-    if (!c.got.length) { this.leave(c, 'stock'); return; }
+    if (!c.got.length) { if (c.deal) { c.state = 'exit'; c.path = exitPath(c); return; } this.leave(c, 'stock'); return; }
     // 줄 끝으로 걸어감. 도착해서 줄을 보고 설지 말지 정함
     c.path = route(c, { x: L.queue.x + Math.min(this.queue.length, C.QUEUE_MAX - 1) * L.queue.dx, y: L.queue.y });
     c.state = 'toQueue';
+  };
+  function isFirst(c, i) { for (var k = 0; k < c.parts.length; k++) if (c.parts[k] && c.parts[k][0] === i) return true; return false; }
+  // 화면 손님 속 한 사람이 찾던 물건이 없어 길 건너로 감: 그 사람 몫은 장바구니에서 빼고 건너편 손님으로 보냄
+  SP.goAcross = function (c, pi) {
+    var part = c.parts[pi], st = this.st();
+    c.parts[pi] = null; c.goneN++;
+    var rest = part.slice();
+    for (var k = 0; k < rest.length; k++) { var at = c.want.indexOf(rest[k]); if (at >= 0) c.want.splice(at, 1); }
+    st.lost++; st.crossOut++;
+    var other = this.w.other(this), list = this.w.arrivals[other.isPlayer ? 'p' : 'a'];
+    var mine = part.filter(function (x) { return x === part[0]; });
+    list.push({ t: this.w.t + 12, want: mine, look: c.look, cross: true });
+    list.sort(function (a, b) { return a.t - b.t; });
+    if (this.isPlayer) {
+      c.bubble = c.bubble || { text: '건너편 가 볼래요', until: this.w.t + 25, bad: true };
+      if (!(this.lastLeaveMsg > this.w.t - 25)) this.lastLeaveMsg = this.w.t, this.emit({ type: 'cross', sku: part[0], text: '손님이 ' + josa(P[part[0]].name, '을', '를') + ' 못 찾고 길 건너 AI 가게로 갔어요.' });
+    }
   };
   // ---------- 손님 혼잣말: 은은한 변수를 손님 말로 흘림(같은 말은 90분에 한 번, 문자중계엔 15분에 한 줄) ----------
   SP.say = function (c, text, key, bad) {
@@ -1225,28 +1371,48 @@ var SD = (function () {
       c.got.forEach(function (g) { self.inv[g.i].shelf.push(g.e); }); c.got = [];
       c.state = 'leave'; c.path = exitPath(c); return;
     }
-    st.lost++;
+    var left = Math.max(0, c.n - c.goneN);   // 아직 가게에 남아 있던 사람 수
+    st.lost += left;
     if (why === 'queue') {
-      st.lostQueue++;
+      st.lostQueue += left;
       // 장바구니는 매대로 되돌림
       c.got.forEach(function (g) { self.inv[g.i].shelf.push(g.e); });
       c.got = [];
       if (this.isPlayer) c.bubble = { text: '줄이 너무 길어요', until: this.w.t + 25, bad: true };
-      if (!(this.lastQueueMsg > this.w.t - 30)) { this.lastQueueMsg = this.w.t; this.emit({ type: 'queue', text: '계산 줄이 ' + this.queue.length + '명이라 손님이 그냥 나갔어요. 계산대에 한 명 더 놓아 보세요.' }); }
+      if (!(this.lastQueueMsg > this.w.t - 30)) { this.lastQueueMsg = this.w.t; this.emit({ type: 'queue', text: '계산 기다림이 ' + Math.round(this.waitMin()) + '분쯤이라 손님이 그냥 나갔어요. 계산대에 한 명 더 놓아 보세요.' }); }
     }
-    if (!c.cross && (why === 'stock' ? c.goElse != null : this.r() < C.CROSS_P)) {
-      st.crossOut++;
+    // 줄·통로 때문에 나간 사람은 반쯤 길 건너로 감(사람마다 따로). 물건이 없어 간 사람은 goAcross에서 이미 보냄
+    if (!c.cross && why !== 'stock') {
       var other = this.w.other(this), list = this.w.arrivals[other.isPlayer ? 'p' : 'a'];
-      var wantIdx = c.goElse != null ? c.goElse : c.lastMiss != null ? c.lastMiss : c.orig[0];
-      list.push({ t: this.w.t + 12, want: [wantIdx], look: c.look, cross: true });
-      list.sort(function (a, b) { return a.t - b.t; });
-      if (this.isPlayer && why === 'stock' && c.lastMiss != null) {
-        c.bubble = c.bubble || { text: '건너편 가 볼래요', until: this.w.t + 25, bad: true };
-        if (!(this.lastLeaveMsg > this.w.t - 25)) this.lastLeaveMsg = this.w.t, this.emit({ type: 'cross', sku: c.lastMiss, text: '손님이 ' + josa(P[c.lastMiss].name, '을', '를') + ' 못 찾고 길 건너 AI 가게로 갔어요.' });
+      for (var pk = 0; pk < c.parts.length; pk++) {
+        if (!c.parts[pk] || this.r() >= C.CROSS_P) continue;
+        st.crossOut++;
+        list.push({ t: this.w.t + 12, want: c.parts[pk].slice(), look: c.look, cross: true });
       }
+      list.sort(function (a, b) { return a.t - b.t; });
     }
     c.state = 'leave';
     c.path = exitPath(c);
+  };
+  // 줄 앞에서 몇 사람만 돌아섬: 그 사람이 담은 건 매대로 되돌림. 다 돌아서면 true
+  SP.balk = function (c, k, wm) {
+    var st = this.st(), self = this;
+    for (var pk = c.parts.length - 1; pk >= 0 && k > 0; pk--) {
+      var part = c.parts[pk]; if (!part) continue;
+      if (c.n - c.goneN <= 1) return true;
+      c.parts[pk] = null; c.goneN++; k--;
+      st.lost++; st.lostQueue++;
+      part.forEach(function (i) { for (var g = 0; g < c.got.length; g++) if (c.got[g].i === i) { self.inv[i].shelf.push(c.got[g].e); c.got.splice(g, 1); return; } });
+      if (!c.cross && this.r() < C.CROSS_P) {
+        st.crossOut++;
+        var other = this.w.other(this), list = this.w.arrivals[other.isPlayer ? 'p' : 'a'];
+        list.push({ t: this.w.t + 12, want: part.slice(), look: c.look, cross: true });
+        list.sort(function (a, b) { return a.t - b.t; });
+      }
+      if (this.isPlayer && !(this.lastQueueMsg > this.w.t - 30)) { this.lastQueueMsg = this.w.t; this.emit({ type: 'queue', text: '계산 기다림이 ' + Math.round(wm || this.waitMin()) + '분쯤이라 손님이 그냥 나갔어요. 계산대에 한 명 더 놓아 보세요.' }); }
+    }
+    if (!c.got.length) return true;
+    return false;
   };
   // 받침 보고 조사 고르기(을/를, 이/가)
   function josa(word, a, b) {
@@ -1278,7 +1444,7 @@ var SD = (function () {
         R.busy = c; c.state = 'pay';
         var spot = r < 2 ? L.registers[r] : L.kiosk;
         c.x = spot.x; c.y = spot.y;
-        R.t = (C.CASH_BASE + C.CASH_PER_ITEM * c.got.length) * (r === 2 ? C.KIOSK_SLOW : 1) / (r < 2 ? eff(this.cashier[r]) : 1) * (this.perks.counter ? 0.85 : 1);
+        R.t = (C.CASH_BASE * (c.n - c.goneN || 1) + C.CASH_PER_ITEM * c.got.length) * (r === 2 ? C.KIOSK_SLOW : 1) / (r < 2 ? eff(this.cashier[r]) : 1) * (this.perks.counter ? 0.85 : 1);
       }
     }
   };
@@ -1481,14 +1647,14 @@ var SD = (function () {
   SP.aiTick = function () {
     var alba = this.staff.filter(function (s) { return s.kind === 'alba'; })[0];
     if (!alba || alba.errand) return;
-    var t = this.w.t, q = this.queue.length;
+    var t = this.w.t, q = this.lineNow();
     // 오후 한가할 때 알바를 잠깐 쉬게 함(경력 점장은 가끔 잊음)
     var restDay = this.ai === 3 || (this.ai === 2 && this.w.day % 2 === 0);
     if (alba.task === 'shelve' && restDay && t >= 14 * 60 && t < 15.5 * 60 && q <= 1 && !alba.carry.length && alba.energy < 80) { this.assign(alba, 'rest'); return; }
     if (alba.task === 'rest' && (t >= 15.5 * 60 || q >= 3 || alba.energy >= 95)) { this.assign(alba, 'shelve'); return; }
     // 줄이 길면 계산대, 줄이 줄면 다시 진열
-    if (alba.task === 'shelve' && q >= 4 && !alba.carry.length) this.assign(alba, 'counter');
-    else if (alba.task === 'counter' && q <= 1 && alba.state === 'work' && !this.regs[alba.reg].busy) this.assign(alba, 'shelve');
+    if (alba.task === 'shelve' && q >= 2 && !alba.carry.length) this.assign(alba, 'counter');
+    else if (alba.task === 'counter' && alba.state === 'work' && this.canLeaveCounter(alba)) this.assign(alba, 'shelve');
   };
   // 남은 시간에 팔릴 양보다 끝나는 게 확실히 많으면 할인
   SP.aiDiscount = function () {
@@ -1697,13 +1863,19 @@ var SD = (function () {
     var pm = this.promoDay(d), mods = this.mods(this.week(d));
     var promo = {}; this.promosOf(this.week(d)).forEach(function (x) { promo[x.i] = true; });
     var base = makeArrivals(this.seed, d, this.weather.actual[d], this.dow(d), this.area, pm.map(function (x) { return x * mods.traffic; }), promo);
-    this.arrivals.p = base.map(function (a) { return { t: a.t, want: a.want.slice(), look: a.look }; });
-    this.arrivals.a = base.map(function (a) { return { t: a.t, want: a.want.slice(), look: a.look }; });
+    function cp(a) { return { t: a.t, want: a.want.slice(), parts: a.parts.map(function (x) { return x.slice(); }), look: a.look }; }
+    this.arrivals.p = base.map(cp);
+    this.arrivals.a = base.map(cp);
     // 길 건너 행사 날: 그 칸 손님 일부가 길 건너로 감
     var aip = this.aiPromo(d);
     if (aip) {
       var r = rng(this.seed + ':aipsplit:' + d);
-      this.arrivals.p = this.arrivals.p.filter(function (a) { return !(P[a.want[0]].category === aip && r() < 0.3); });
+      // 사람마다 따로: 그 칸 물건 사러 온 사람의 30%가 길 건너로
+      this.arrivals.p = this.arrivals.p.filter(function (a) {
+        a.parts = a.parts.filter(function (pt) { return !(P[pt[0]].category === aip && r() < 0.3); });
+        a.want = [].concat.apply([], a.parts);
+        return a.parts.length > 0;
+      });
     }
     // 단골(요일·시간이 정해져 있음, 몇 분씩 흔들림)
     var rf = rng(this.seed + ':fan:' + d), dow = this.dow(d);
@@ -1797,7 +1969,7 @@ var SD = (function () {
     [['me', w.me], ['ai', w.ai]].forEach(function (pr) {
       var src = o[pr[0]], st = pr[1];
       for (var k in src) st[k] = src[k];
-      st.customers = []; st.queue = []; st.events = []; st.track = []; st.shrinkPlan = [];
+      st.customers = []; st.queue = []; st.pend = null; st.recent = []; st.events = []; st.track = []; st.shrinkPlan = [];
     });
     return w;
   };

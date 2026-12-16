@@ -27,15 +27,16 @@ var GAME = (function () {
     cold: '한파예요. 컵라면이 잘 나가고 아이스크림·음료는 덜 나가요.'
   };
   var HINTS = [   // 첫날만 나오는 안내(안내 줄). 1주차 규칙만 이야기함
-    { t: 420, text: '아침엔 알바가 진열 중이에요. 직원을 끌어다 계산·진열·휴식 칸에 놓을 수 있어요.' },
+    { t: 420, text: '아침엔 알바가 진열 중이에요. 직원을 끌어다 계산·진열·휴식 칸에 놓을 수 있어요. 화면 손님 한 명은 실제 손님 여러 명을 묶어 보여 줘요.' },
     { t: 480, text: '직원 머리 위 막대는 기력이에요. 일하면 줄고, 휴식 칸에 놓으면 다시 차요. 지치면 실수가 나요.' },
     { t: 540, text: '오전 10시에 발주가 마감돼요. 추천은 최근 판매만 봐요. 날씨는 위 줄 "내일" 예보를 보고 고쳐요.' },
     { t: 610, text: '발주는 품목마다 주기가 달라요. 도시락·김밥·유제품·빵은 매일, 음료·라면·과자는 이틀마다, 생활용품은 사흘마다.' },
-    { t: 690, text: '점심 피크예요. 줄이 6명이 되면 손님이 그냥 나가요. 계산대는 두 자리예요.' },
+    { t: 690, text: '점심 피크예요. 계산 줄이 길어지면 기다리기 싫은 손님부터 그냥 나가요. 계산대는 두 자리예요.' },
     { t: 800, text: '손님 혼잣말에 힌트가 있어요. 찾는 게 없으면 투덜대고, 단골은 같은 걸 자주 찾아요.' },
     { t: 960, text: '냉장·냉동은 창고가 없어 매대가 끝이에요. 매대보다 많이 시키면 넘친 만큼 버려요.' },
     { t: 1080, text: '마감 할인은 남을 게 많을 때 이득이에요. 다 팔릴 걸 깎으면 그만큼 덜 벌어요. 알림의 "남을 듯"을 보세요.' },
-    { t: 1140, text: '밤 10시에 문을 닫고 밤은 건너뛰어요. 자정까지 열려면 투자에서 "심야 영업"을 지어요.' }
+    { t: 1140, text: '밤 10시에 문을 닫고 밤은 건너뛰어요. 자정까지 열려면 투자에서 "심야 영업"을 지어요.' },
+    { t: 1230, text: '순이익은 판매 이익에서 인건비·가맹 본부 몫·임대료·전기료를 빼고 본부 운영 지원을 더한 돈이에요. 손님이 적은 날도 이 돈은 나가요.' }
   ];
 
   var cv, ctx, dpr = 1, scale = 1, offX = 0, offY = 0, CW = 0, CH = 0;
@@ -204,7 +205,7 @@ var GAME = (function () {
   }
 
   // ---------- 시간 ----------
-  // 문 연 15시간(07~22시) = 실제 60초. 내 가게가 문을 닫으면 밤은 빨리 감음
+  // 문 연 15시간(07~22시) = 실제 2분. 내 가게가 문을 닫으면 밤은 빨리 감음
   var WEEK_HINT = {
     1: '2주차부터 장부가 가끔 틀려요. 장부엔 있는데 빈 매대를 누르면 직원이 가서 세요. 본사 행사도 시작이에요.',
     2: '3주차부터 상온 창고가 넘치면 통로에 상자가 쌓여 손님이 돌아가요. 위 줄 "창고 여유"를 보세요.',
@@ -675,7 +676,7 @@ var GAME = (function () {
     items.forEach(function (it) { it.fn(); });
     // 위에 얹는 이름표·숫자
     ov.forEach(function (fn) { fn(); });
-    var ql = me.queue.length;
+    var ql = me.lineNow();
     chip('줄 ' + ql + '명', tx(L.queue.x + 5.6 * L.queue.dx), ty(L.queue.y) - 14, ql >= 4 ? COL.redSoft : COL.panel, ql >= 4 ? COL.red : COL.ink);
     if (me.kiosk) txt('키오스크', tx(L.kiosk.x), ty(L.kiosk.y - 0.35) - 50, 12 * FS, false, COL.sub, 'center');
     // 말풍선·팝업·툴팁
@@ -835,7 +836,7 @@ var GAME = (function () {
   }
   function taskStatus(id, people) {
     var me = S.world.me, d = S.world.day;
-    if (id === 'counter') return '줄 ' + me.queue.length + '명' + (me.kiosk ? ' · 키오스크' : '');
+    if (id === 'counter') return '줄 ' + me.lineNow() + '명' + (me.kiosk ? ' · 키오스크' : '');
     if (id === 'shelve') {
       var empty = 0; P.forEach(function (p) { if (me.shelfAlive(p.idx) === 0) empty++; });
       return '빈 칸 ' + empty + '개';
@@ -867,7 +868,7 @@ var GAME = (function () {
   // ---------- 이번 주 카드: 내 숫자만. 길 건너는 둘러보기·조사원으로 ----------
   function weekRows(store, wk, upTo) {
     var s = store.weekSum(wk, upTo);
-    return [['순이익', man(s.profit)], ['매출', won(s.sales)], ['결품률', pct(s.so)], ['폐기', won(s.waste)], ['떠난 손님', s.lost + '명']];
+    return [['순이익', man(s.profit)], ['매출', won(s.sales)], ['운영 지출', '−' + won(s.cost)], ['결품률', pct(s.so)], ['폐기', won(s.waste)], ['떠난 손님', s.lost + '명']];
   }
   function myFans() {
     var w = S.world;
@@ -898,7 +899,7 @@ var GAME = (function () {
     txt('이번 주 · ' + (wk + 1) + '주차', x + 20, y + 34, 19, true);
     txt((w.day % 7 + 1) + '/7일', x + wd - 20, y + 34, 14, false, COL.sub, 'right');
     weekRows(me, wk, w.day).forEach(function (r, k) {
-      var ry = y + 66 + k * 27;
+      var ry = y + 64 + k * 24;
       txt(r[0], x + 20, ry, 14, false, COL.sub);
       txt(r[1], x + wd - 20, ry, 16, true, k === 0 ? (me.weekSum(wk, w.day).profit >= 0 ? COL.ink : COL.red) : COL.ink, 'right');
     });
@@ -1205,6 +1206,10 @@ var GAME = (function () {
     c.sort(function (x, y) { return y[0] - x[0]; });
     return c[0][0] > 0 ? c[0][1] : '좋았어요. 내일도 이렇게 해 봐요.';
   }
+  function dayCost(me, d) {   // 인건비 + 가맹 본부 몫 + 임대료 + 전기료 + 투자 사용료
+    var a = me.stats[d];
+    return a.labor + me.royalty(d) + (a.rent || 0) + (a.power || 0) + (a.fees || 0) + (a.intel || 0);
+  }
   function dayRows(d) {
     var me = S.world.me, a = me.stats[d];
     return [
@@ -1212,7 +1217,8 @@ var GAME = (function () {
       ['매출', won(a.sales) + '원'],
       ['결품', a.stockouts + '번 · ' + pct(soRate(me, d)), soRate(me, d) > 0.25],
       ['폐기', won(a.waste) + '원'],
-      ['떠난 손님', a.lost + '명']
+      ['떠난 손님', a.lost + '명'],
+      ['운영 지출', '−' + won(dayCost(me, d)) + '원']
     ];
   }
   function missionNow() {
@@ -1261,15 +1267,21 @@ var GAME = (function () {
     var w = S.world, a = w.me.weekSum(wk), b = w.ai.weekSum(wk);
     return {
       a: a, b: b, head: softGap(a.profit - b.profit),
-      rows: [['순이익', man(a.profit), man(b.profit)], ['매출', won(a.sales), won(b.sales)], ['결품률', pct(a.so), pct(b.so)], ['폐기', won(a.waste), won(b.waste)], ['떠난 손님', a.lost + '명', b.lost + '명']]
+      rows: [['순이익', man(a.profit), man(b.profit)], ['매출', won(a.sales), won(b.sales)],
+        ['본부 운영 지원', '+' + won(a.support), '+' + won(b.support)],
+        ['인건비', neg(a.labor), neg(b.labor)], ['가맹 본부 몫', neg(a.royalty), neg(b.royalty)],
+        ['임대료', neg(a.rent), neg(b.rent)], ['전기료', neg(a.power), neg(b.power)],
+        ['폐기', neg(a.waste), neg(b.waste)], ['결품률', pct(a.so), pct(b.so)], ['떠난 손님', a.lost + '명', b.lost + '명']],
+      cost: 6   // 3번째~8번째 줄(지원금·인건비·본부 몫·임대료·전기료·폐기)은 돈이 들고 나는 줄
     };
   }
+  function neg(n) { return n ? '−' + won(n) : '0'; }
   function weekWhy(wk) {   // 길 건너와 가장 크게 갈린 곳
     var w = S.world, A = 0, B = 0, parts = {};
     function add(store, sign) {
       for (var d = wk * 7; d < wk * 7 + 7; d++) {
         var s = store.stats[d]; if (!s) continue;
-        parts['판매 이익'] = (parts['판매 이익'] || 0) + sign * (s.sales - s.cogs);
+        parts['판매 이익'] = (parts['판매 이익'] || 0) + sign * (s.sales - s.cogs - store.royalty(d));   // 본부 몫을 뗀 점주 몫
         parts['폐기'] = (parts['폐기'] || 0) - sign * s.waste;
         parts['장부 손실'] = (parts['장부 손실'] || 0) - sign * (s.shrink + s.missBilled);
         parts['인건비·사용료'] = (parts['인건비·사용료'] || 0) - sign * (s.labor + s.fees + (s.intel || 0));
@@ -1308,23 +1320,24 @@ var GAME = (function () {
     txt('우리', lx + 360, y + 166, 15, true, COL.green, 'right');
     txt('길 건너', lx + lw, y + 166, 15, true, COL.orange, 'right');
     cmp.rows.forEach(function (r, k) {
-      var ry = y + 200 + k * 34;
-      ctx.fillStyle = COL.line; ctx.fillRect(lx, ry - 24, lw, 1);
-      txt(r[0], lx, ry, 15, false, COL.sub);
-      txt(r[1], lx + 360, ry, 17, true, COL.ink, 'right');
-      txt(r[2], lx + lw, ry, 17, true, COL.ink, 'right');
+      var ry = y + 194 + k * 29;
+      ctx.fillStyle = COL.line; ctx.fillRect(lx, ry - 20, lw, 1);
+      var c = k >= 2 && k < 2 + cmp.cost;   // 나가는 돈은 이름을 한 칸 들여 묶어 보여 줌
+      txt(r[0], lx + (c ? 14 : 0), ry, 15, false, COL.sub);
+      txt(r[1], lx + 360, ry, 17, !c, COL.ink, 'right');
+      txt(r[2], lx + lw, ry, 17, !c, COL.ink, 'right');
     });
     var why = weekWhy(wk);
-    if (why) fitTxt('크게 갈린 곳: ' + why, lx, y + 372, lw, 14, false, COL.sub);
+    if (why) fitTxt('크게 갈린 곳: ' + why, lx, y + 488, lw, 14, false, COL.sub);
     // 미션 결과
     var ml = w.missionLog[wk] || {}, mine = ml.p || {}, mm = w.mission(wk);
-    rr(lx - 8, y + 394, lw + 16, 74, 10, mine.ok ? COL.greenSoft : '#F1EDE7');
-    txt('본사 미션 · ' + mm.text, lx + 6, y + 422, 15, true);
+    rr(lx - 8, y + 504, lw + 16, 74, 10, mine.ok ? COL.greenSoft : '#F1EDE7');
+    txt('본사 미션 · ' + mm.text, lx + 6, y + 532, 15, true);
     var mv = missionShort({ m: mm, v: mine.v || 0, ok: mine.ok });
-    txt(mine.ok ? '달성했어요 · 장려금 ' + won(C.MISSION_BONUS) + '원' : '이번 주는 못 했어요 · 결과 ' + mv.vs, lx + 6, y + 452, 16, true, mine.ok ? COL.green : COL.ink);
-    if (ml.a) txt('길 건너는 ' + (ml.a.ok ? '달성' : '못 함'), lx + lw, y + 452, 13, false, COL.sub, 'right');
+    txt(mine.ok ? '달성했어요 · 장려금 ' + won(C.MISSION_BONUS) + '원' : '이번 주는 못 했어요 · 결과 ' + mv.vs, lx + 6, y + 562, 16, true, mine.ok ? COL.green : COL.ink);
+    if (ml.a) txt('길 건너는 ' + (ml.a.ok ? '달성' : '못 함'), lx + lw, y + 562, 13, false, COL.sub, 'right');
     // 단골
-    var fy = y + 500, cx = lx;
+    var fy = y + 610, cx = lx;
     txt('단골', cx, fy, 15, true); cx += 46;
     myFans().forEach(function (f) {
       var s = f.here ? f.name + ' ' + hearts(f.hearts) : f.name + ' 길 건너로';
@@ -1490,7 +1503,7 @@ var GAME = (function () {
       wrap(s, aw - 44, 15, false).slice(0, 2).forEach(function (l, j) { txt(l, ax + 44, ly + 19 + j * 21, 15, false); });
     });
     rr(ax, y + 444, aw, 138, 12, '#F1EDE7');
-    txt('한 주 = 7일 · 하루 1분', ax + 18, y + 474, 16, true);
+    txt('한 주 = 7일 · 하루 2분', ax + 18, y + 474, 16, true);
     ['1주 계산·진열·발주 → 2주 장부·실사·본사 행사', '→ 3주 창고 넘침·날씨 조금 더 → 4주 길 건너 행사', '주마다 결산·미션·보상. 4주 뒤에도 원하면 계속해요.'].forEach(function (s, k) {
       txt(s, ax + 18, y + 504 + k * 26, 14, false, k === 2 ? COL.sub : COL.ink);
     });
@@ -1823,7 +1836,7 @@ var GAME = (function () {
     txt(dayLabel(d) + ' 마감', 28, 48, 22, true);
     draw(SPR.weather(w.weather.actual[d], 2), 420, 22);
     dayRows(d).forEach(function (r, k) {
-      var ry = 92 + k * 32;
+      var ry = 88 + k * 28;
       ctx.fillStyle = COL.line; ctx.fillRect(26, ry - 22, 446, 1);
       txt(r[0], 28, ry, 16, false, COL.sub);
       txt(r[1], 470, ry, 18, true, r[2] ? COL.red : COL.ink, 'right');
@@ -1857,19 +1870,18 @@ var GAME = (function () {
     var cmp = weekCompare(wk), good = cmp.a.profit >= cmp.b.profit;
     rr(20, 58, 452, 40, 9, good ? COL.greenSoft : COL.orangeSoft);
     fitTxt(cmp.head, 32, 84, 428, 17, true, good ? COL.green : COL.orange);
-    txt('우리', 360, 120, 15, true, COL.green, 'right');
-    txt('길 건너', 466, 120, 15, true, COL.orange, 'right');
+    txt('우리', 360, 116, 15, true, COL.green, 'right');
+    txt('길 건너', 466, 116, 15, true, COL.orange, 'right');
     cmp.rows.forEach(function (r, k) {
-      var ry = 146 + k * 26;
-      txt(r[0], 26, ry, 15, false, COL.sub);
-      txt(r[1], 360, ry, 16, true, COL.ink, 'right');
-      txt(r[2], 466, ry, 16, true, COL.ink, 'right');
+      var ry = 136 + k * 18, c = k >= 2 && k < 2 + cmp.cost;
+      txt(r[0], 26 + (c ? 12 : 0), ry, 14, false, COL.sub);
+      txt(r[1], 360, ry, 15, !c, COL.ink, 'right');
+      txt(r[2], 466, ry, 15, !c, COL.ink, 'right');
     });
     var ml = w.missionLog[wk] || {}, mine = ml.p || {}, mm = w.mission(wk);
-    rr(20, 276, 452, 64, 9, mine.ok ? COL.greenSoft : '#F1EDE7');
-    fitTxt('미션 · ' + mm.text, 32, 300, 428, 15, true);
     var mv = missionShort({ m: mm, v: mine.v || 0, ok: mine.ok });
-    fitTxt(mine.ok ? '달성 · 장려금 ' + won(C.MISSION_BONUS) + '원' : '못 했어요 · 결과 ' + mv.vs, 32, 328, 428, 15, false, mine.ok ? COL.green : COL.ink);
+    rr(20, 304, 452, 38, 9, mine.ok ? COL.greenSoft : '#F1EDE7');
+    fitTxt('미션 ' + mm.text + ' · ' + (mine.ok ? '달성, 장려금 ' + won(C.MISSION_BONUS) + '원' : '못 했어요(' + mv.vs + ')'), 32, 329, 428, 15, true, mine.ok ? COL.green : COL.ink);
     // 오른쪽: 보상 3개
     var rx = 490, rw = W - 24 - rx, taken = (w.rewardTaken || {})[wk];
     txt(taken ? '보상을 골랐어요' : '보상 하나 골라요', rx, 44, 18, true);
@@ -1950,7 +1962,7 @@ var GAME = (function () {
     var ax = 492, aw = W - 24 - ax;
     rr(ax, 22, aw, 196, 12, '#F1EDE7');
     txt('하는 법', ax + 16, 50, 17, true);
-    ['직원을 끌어다 계산·진열·휴식에 놓아요.', '10시까지 발주서를 고치면 다음 날 아침에 들어와요.', '알림이 뜨면 검수·마감 할인, 빈 매대는 눌러 실사.', '한 주 7일 · 하루 1분 · 주마다 결산과 보상.'].forEach(function (s, k) {
+    ['직원을 끌어다 계산·진열·휴식에 놓아요.', '10시까지 발주서를 고치면 다음 날 아침에 들어와요.', '알림이 뜨면 검수·마감 할인, 빈 매대는 눌러 실사.', '한 주 7일 · 하루 2분 · 주마다 결산과 보상.'].forEach(function (s, k) {
       var ly = 82 + k * 34;
       rr(ax + 14, ly - 20, 26, 26, 7, COL.greenSoft, COL.green, 2);
       txt(String(k + 1), ax + 27, ly - 1, 15, true, COL.green, 'center');

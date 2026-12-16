@@ -44,25 +44,25 @@ function makePolicy(name, o) {
         const cat = phantomCat(S, w); if (cat) S._seen[cat] = w.day;
         const n = S._counts[w.day] || 0;
         const free = alba && !alba.errand && (alba.task === 'shelve' || alba.task === 'rest');
-        if (n < 2 && free && S.queue.length <= 1 && !S.countingCats().length) {
+        if (n < 2 && free && S.lineNow() <= 1 && !S.countingCats().length) {
           const calm = w.t >= 8.5 * 60 && w.t < 10 * 60;
           const pick = calm && Object.keys(S._seen).find(c => S._seen[c] <= w.day);
           if (pick && S.sendCount(pick)) { delete S._seen[pick]; S._counts[w.day] = n + 1; }
         }
       }
       if (o.staff && alba && !alba.errand) {
-        const q = S.queue.length;
+        const q = S.lineNow();
         if (o.rest && alba.task === 'shelve' && w.t >= 14 * 60 && w.t < 15.5 * 60 && q <= 1 && !alba.carry.length && alba.energy < 80) S.assign(alba, 'rest');
         else if (alba.task === 'rest' && (w.t >= 15.5 * 60 || q >= 3 || alba.energy >= 95)) S.assign(alba, 'shelve');
-        else if (alba.task === 'shelve' && q >= 4 && !alba.carry.length) S.assign(alba, 'counter');
-        else if (alba.task === 'counter' && q <= 1 && alba.state === 'work' && !S.regs[alba.reg].busy) S.assign(alba, 'shelve');
+        else if (alba.task === 'shelve' && q >= 2 && !alba.carry.length) S.assign(alba, 'counter');
+        else if (alba.task === 'counter' && alba.state === 'work' && S.canLeaveCounter(alba)) S.assign(alba, 'shelve');
       }
       if (o.weather || o.promo) orderFix(S, w, o);
       if (o.rack && w.rule('storage') && !S.rack && !S.build && S.aisle() > 0) S.startBuild('rack');
       if (o.night && w.day === 7 && !S.night && !S.build) S.startBuild('night');
       if (o.kiosk && w.day === 7 && !S.kiosk && !S.build) S.startBuild('kiosk');
       if (o.cctv && w.day === 7 && !S.cctv && !S.build) S.startBuild('cctv');
-      if (o.look && w.t >= 15 * 60 && S._look !== w.day && S.queue.length <= 1) { S._look = w.day; S.sendLook(); }
+      if (o.look && w.t >= 15 * 60 && S._look !== w.day && S.lineNow() <= 1) { S._look = w.day; S.sendLook(); }
       if (o.spy && w.t >= 20 * 60 && S._spy !== w.day && w.weekEnd()) { S._spy = w.day; S.hireResearch(); }
     }
   };
@@ -92,7 +92,7 @@ function play(seed, pol, opts) {
   const w = new SD.World(seed, { area: opts.area || 'home', aiLevel: opts.ai || 2 });
   const days = opts.days || 28;
   for (let d = 0; d < days; d++) {
-    while (!w.dayOver) { pol.tick(w.me, w); w.tick(1); }
+    while (!w.dayOver) { pol.tick(w.me, w); w.tick(0.5); }
     if (w.weekEnd()) { const op = w.me.rewardOptions(w.week()); if (op.length) w.me.takeReward(op[0]); }
     if (d < days - 1) w.nextDay();
   }
