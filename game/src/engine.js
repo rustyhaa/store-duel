@@ -804,6 +804,7 @@ var SD = (function () {
   // ---------- 하루 시작·끝 ----------
   SP.startDay = function () {
     var d = this.w.day, self = this;
+    this.talkCd = {}; this.lastTalk = -99;
     this.stats[d] = this.stats[d] || this.newStats();
     this.receive();
     this.disc = {}; this.countQueue = [];
@@ -958,6 +959,8 @@ var SD = (function () {
     }
     if (open && !this.wasOpen) this.wasOpen = true;
     if (!open && this.wasOpen) { this.wasOpen = false; this.emit({ type: 'close', text: SD_fmt(this.closeT()) + ' 문을 닫았어요. 남은 손님만 계산하고 마감해요.' }); }
+    if (open && this.isPlayer && !this.night && t >= this.closeT() - 12 && !this.saidClose) { this.saidClose = w.day; var cc = this.customers[this.customers.length - 1]; if (cc) this.say(cc, '벌써 닫아요? 밤에 맥주 사러 오는데', 'close'); }
+    if (this.saidClose != null && this.saidClose !== w.day) this.saidClose = null;
     this.tickBuild(dt);
     // 단기 알바 퇴근
     for (k = this.staff.length - 1; k >= 0; k--) {
@@ -990,6 +993,7 @@ var SD = (function () {
       // 문 닫은 뒤 온 손님: 길 건너가 열려 있으면 그리로 감(심야 손님)
       var other = w.other(this);
       if (!a.cross && !a.deal && !a.moved && t < other.closeT()) {
+        st.nightOut = (st.nightOut || 0) + 1;
         var ol = w.arrivals[other.isPlayer ? 'p' : 'a'];
         ol.push({ t: t + 3, want: a.want, look: a.look, fan: a.fan, moved: true });
         ol.sort(function (x, y) { return x.t - y.t; });
@@ -1042,6 +1046,8 @@ var SD = (function () {
     }
     c.path = route(c, P[c.want[0]].stand);
     c.state = 'toShelf';
+    var aip = this.w.aiPromo(this.w.day);
+    if (this.isPlayer && aip && P[c.want[0]].category === aip && this.r() < 0.08) this.say(c, '길 건너는 ' + CATS[CAT_IDX[aip]].name + ' 행사던데', 'aip');
   };
   SP.tickCustomers = function (dt) {
     var w = this.w;
@@ -1100,6 +1106,7 @@ var SD = (function () {
     }
     if (e != null) {
       c.got.push({ i: i, e: e, disc: !!this.disc[i] && e <= this.w.day });
+      this.talkBuy(c, i, e);
     } else {
       // 결품: 같은 카테고리 대체 또는 포기
       st.stockouts++;
@@ -1123,7 +1130,7 @@ var SD = (function () {
           c.goElse = i;
           if (!c.got.length && c.orig && c.orig[0] === i) c.want = [];
         }
-        if (this.isPlayer && !c.fan && this.r() < 0.6) c.bubble = { text: (promo ? '행사 ' : '') + josa(shortName(p), '이', '가') + ' 없네…', until: this.w.t + 22, bad: true };
+        if (this.isPlayer && !c.fan && this.r() < 0.6) this.say(c, (promo ? '행사 ' : '') + josa(shortName(p), '이', '가') + ' 없네…', 'so' + i, true);
         if (promo) st.promoSO = (st.promoSO || 0) + 1;
       }
     }
@@ -1135,6 +1142,35 @@ var SD = (function () {
     // 줄 끝으로 걸어감. 도착해서 줄을 보고 설지 말지 정함
     c.path = route(c, { x: L.queue.x + Math.min(this.queue.length, C.QUEUE_MAX - 1) * L.queue.dx, y: L.queue.y });
     c.state = 'toQueue';
+  };
+  // ---------- 손님 혼잣말: 은은한 변수를 손님 말로 흘림(같은 말은 90분에 한 번, 문자중계엔 15분에 한 줄) ----------
+  SP.say = function (c, text, key, bad) {
+    if (!this.isPlayer) return;
+    var w = this.w;
+    if (this.talkCd[key] > w.t - 90) { if (c && !c.bubble) c.bubble = { text: text, until: w.t + 22, bad: bad }; return; }
+    this.talkCd[key] = w.t;
+    if (c) c.bubble = { text: text, until: w.t + 25, bad: bad };
+    if (!(this.lastTalk > w.t - 40)) { this.lastTalk = w.t; this.emit({ type: 'talk', bad: !!bad, text: '손님: “' + text + '”' }); }
+  };
+  SP.talkBuy = function (c, i, e) {
+    if (!this.isPlayer || c.fan) return;
+    var w = this.w, p = P[i], pt = w.promoType(i), r = this.r();
+    if (pt && r < 0.25) {
+      // 같은 칸 다른 상품이 덜 팔리는 까닭
+      var other = BY_CAT[CAT_IDX[p.category]].filter(function (q) { return q !== p && !w.promoType(q.idx); });
+      if (other.length && r < 0.12) this.say(c, pt + '이면 ' + shortName(p) + '지. ' + josa(shortName(other[Math.floor(r * 100) % other.length]), '은', '는') + ' 다음에', 'can' + p.category);
+      else this.say(c, shortName(p) + ' ' + pt + ' 하네!', 'promo' + i);
+      return;
+    }
+    if (this.disc[i] && e <= w.day && r < 0.3) { this.say(c, '할인 스티커 붙었네, 이거 살래', 'disc'); return; }
+    var prev = w.promosOf(w.week() - 1);
+    if (!pt && w.day % C.WEEK < 3 && prev.some(function (x) { return x.i === i; }) && r < 0.3) { this.say(c, '어, ' + shortName(p) + ' 이제 행사 안 하네', 'post' + i); return; }
+    var wt = w.weather.actual[w.day];
+    if (r < 0.04) {
+      if (wt === 'rain' && (p.rain > 1.3)) this.say(c, '비 오니까 ' + shortName(p) + ' 하나', 'wrain');
+      else if (wt === 'heat' && p.heat > 1.3) this.say(c, '너무 덥다, ' + shortName(p), 'wheat');
+      else if (wt === 'cold' && p.category === 'instant') this.say(c, '추우니까 따끈한 ' + shortName(p), 'wcold');
+    }
   };
   // 단골: 찾던 상품이 없으면 실망(세 번이면 길 건너로), 있으면 조금씩 회복
   SP.fanVisit = function (c, ok) {
@@ -1197,7 +1233,9 @@ var SD = (function () {
     if (ch < 0xAC00 || ch > 0xD7A3) return word + b;
     return word + ((ch - 0xAC00) % 28 ? a : b);
   }
-  function shortName(p) { return p.name.replace(/\(.*\)/, '').split(' ').slice(-1)[0]; }
+  // 손님 말·말풍선용 짧은 이름: 용량·단위 말고 상품을 알아볼 수 있는 말
+  var SHORT = { I03: '떡볶이', C01: '우유', C05: '계란', D01: '생수', D02: '큰 생수', D03: '콜라', L01: '맥주', L02: '수입 맥주', L05: '하이볼', S05: '쿠키', S06: '견과', F04: '빙수', H03: '휴지', H04: '칫솔', H05: '건전지' };
+  function shortName(p) { return SHORT[p.id] || p.name.replace(/\(.*\)/, '').split(' ').slice(-1)[0]; }
 
   // ---------- 계산대 ----------
   SP.tickRegisters = function (dt) {
