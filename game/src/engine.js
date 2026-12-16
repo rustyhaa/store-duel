@@ -15,8 +15,8 @@ var SD = (function () {
     KIOSK_SLOW: 1.5,
     SHELVE_MIN: 0.35,             // 1개 진열
     CARRY: 30,                    // 카트 한 번에 싣는 개수
-    COUNT_MIN: 1.5,               // 실사 1품목
-    CHECK_MIN: 1.4,               // 검수 1줄
+    COUNT_MIN: 0.25,               // 실사 1품목(바코드 찍고 세기)
+    CHECK_MIN: 0.4,               // 검수 1줄(상자 수 확인)
     QUEUE_MAX: 6,                 // 줄이 이만큼이면 안 서고 나감
     WAGE: 10320,                  // 시급(2026 최저임금)
     TEMP_SHIFT: 240,              // 단기 알바 4시간
@@ -24,8 +24,12 @@ var SD = (function () {
     KIOSK_FEE: 30000, CCTV_FEE: 15000,   // 하루 사용료
     START_CASH: 3000000,
     SHRINK_P: { '낮음': 0.03, '중간': 0.08, '높음': 0.18 },
-    MISS_P: 0.07,                 // 입고 누락: 발주 한 줄이 통째로 안 옴
-    CROSS_P: 0.5,                 // 못 사고 나간 손님이 길 건너 가게로 가는 비율
+    MISS_P: 0.02,                 // 입고 오류: 드물게 한 줄이 덜 옴(검수 안 하면 실사 전까지 장부에 그대로)
+    ROOM: 14, RACK_ADD: 5, RACK_FEE: 8000, BOX: 12,   // 상온 창고 상자 자리, 선반 한 단 투자
+    AISLE_P: 0.035, AISLE_MAX: 0.25,         // 통로 상자 하나당 손님이 돌아갈 확률
+    AMB_DAYS: 1.5,                // 상온 추천 발주 = 예상 판매 × 이 값(매대는 꽉 채움)
+    CROSS_P: 0.5,
+    MAIN_LEAVE: 0.5,              // 사러 온 물건이 없으면 나머지도 안 사고 나갈 확률                 // 못 사고 나간 손님이 길 건너 가게로 가는 비율
     // 기력: 일하면 줄고 휴식 칸에서 참. 밤새 조금 회복.
     E_WORK: 0.08, E_IDLE: 0.025, E_REST: 1.0, E_NIGHT: 65,
     PERISH_TGT: 1.0,              // 신선식품 추천 발주 = 예상 판매 × 이 값
@@ -70,11 +74,25 @@ var SD = (function () {
 
   // ---------- 상품 ----------
   var P = SD_DATA.products, CATS = SD_DATA.categories;
+  // 냉동 만두는 냉동 평대로(상온 즉석 칸에 있으면 안 됨)
+  P.forEach(function (p) { if (p.id === 'I04') p.category = 'icecream'; });
+  CATS.forEach(function (c) { if (c.id === 'icecream') c.name = '아이스크림·냉동'; });
   var CAT_IDX = {}; CATS.forEach(function (c, i) { CAT_IDX[c.id] = i; });
+  // 보관 구역: 상온은 매대 + 작은 창고, 냉장·냉동은 매대가 끝(창고 없음)
+  var ZONE = { bento: 'cold', rice: 'cold', chilled: 'cold', fresh: 'cold', icecream: 'frozen' };
+  var DEPTH = { drink: 5, liquor: 4, chilled: 3, bento: 2, rice: 3, fresh: 2, instant: 3, snack: 3, daily: 3, icecream: 4 };
+  var CASE = { drink: 20, liquor: 20, instant: 12, snack: 15, daily: 10 };
+  var CASE_ID = { D02: 6, L02: 6, H03: 4, H01: 10, I05: 12 };
   P.forEach(function (p, i) {
     p.idx = i;
     p.base = p.demand.residential * C.DEMAND_SCALE;     // 하루 기본 판매 개수(주거지)
-    p.cap = Math.max(4, Math.min(20, Math.round(Math.max(p.base * 1.25 + 1, p.base * Math.max(p.rain, p.heat) * 0.5))));   // 매대 칸 수(날씨 탈 때 늘려 놓는 자리 포함)
+    p.zone = ZONE[p.category] || 'amb';
+    p.depth = DEPTH[p.category] || 3;
+    // 진열 가능량 = 앞줄 칸(facing) × 깊이. 날씨 탈 때 늘려 놓을 자리까지 잡음
+    var capT = Math.max(4, Math.min(30, Math.round(Math.max(p.base * 1.25 + 1, p.base * Math.max(p.rain, p.heat) * 0.5))));
+    p.face = Math.max(2, Math.ceil(capT / p.depth));
+    p.cap = p.face * p.depth;
+    p.caseSize = CASE_ID[p.id] || CASE[p.category] || 12;
     p.perish = p.shelf_life_days <= 3;
     p.shape = hourShape(p.peak);
   });
@@ -136,79 +154,135 @@ var SD = (function () {
     return { actual: days, forecast: forecast };
   }
 
-  // ---------- 매장 배치 (칸 단위, 24×12) ----------
-  // 진열대: x 범위, 손님이 서는 y(앞), 그려지는 y
+  // ---------- 매장 배치 (칸 단위, 24×12, y=0이 안쪽 벽) ----------
+  // 실제 편의점 배치를 참고: 안쪽 벽 = 음료·주류 냉장고와 도시락·유제품 오픈 쇼케이스(손님을 안까지 끌어들임),
+  // 가운데 = 곤돌라(과자는 주류 맞은편, 컵라면은 도시락 가까이), 입구 옆 = 계산대, 입구 쪽 = 냉동 평대·빵.
+  // 상온 창고는 왼쪽 위 작은 방(직원만).
   var L = {
     W: 24, H: 12,
+    room: { x0: 0, y0: 0, x1: 4.4, y1: 6.0 },
+    rack: { x0: 0.2, x1: 4.2, y0: 0, y1: 1.6 },
+    pallet: { x0: 0.4, x1: 1.9, y0: 3.2, y1: 4.0 },
+    bench: { x0: 2.3, x1: 4.1, y0: 5.35, y1: 5.8 },
     shelves: {
-      drink:    { x0: 7,  x1: 12, y: 0,   front: 1.35, kind: 'cooler' },
-      liquor:   { x0: 13, x1: 17, y: 0,   front: 1.35, kind: 'cooler' },
-      icecream: { x0: 18, x1: 22, y: 0,   front: 1.35, kind: 'freezer' },
-      bento:    { x0: 7,  x1: 12, y: 3,   front: 2.45, kind: 'gondola' },
-      rice:     { x0: 14, x1: 19, y: 3,   front: 2.45, kind: 'gondola' },
-      instant:  { x0: 7,  x1: 12, y: 4,   front: 5.45, kind: 'gondola', down: true },
-      snack:    { x0: 14, x1: 19, y: 4,   front: 5.45, kind: 'gondola', down: true },
-      fresh:    { x0: 7,  x1: 12, y: 7,   front: 6.45, kind: 'gondola' },
-      daily:    { x0: 14, x1: 19, y: 7,   front: 6.45, kind: 'gondola' },
-      chilled:  { x0: 23, x1: 23, y0: 2, y1: 9, frontX: 22.1, kind: 'wall' }
+      drink:    { x0: 4.8,  x1: 10.6, y0: 0,   y1: 1.6, kind: 'cooler', tiers: 4 },
+      liquor:   { x0: 10.8, x1: 14.8, y0: 0,   y1: 1.6, kind: 'cooler', tiers: 4 },
+      chilled:  { x0: 15.0, x1: 18.2, y0: 0,   y1: 1.6, kind: 'open', tiers: 3 },
+      bento:    { x0: 18.4, x1: 21.0, y0: 0,   y1: 1.6, kind: 'open', tiers: 3 },
+      rice:     { x0: 21.0, x1: 23.8, y0: 0,   y1: 1.6, kind: 'open', tiers: 3 },
+      daily:    { x0: 5.4,  x1: 10.2, y0: 3.1, y1: 3.9, kind: 'gondola', tiers: 3 },
+      snack:    { x0: 11.2, x1: 16.4, y0: 3.1, y1: 3.9, kind: 'gondola', tiers: 3 },
+      instant:  { x0: 17.4, x1: 22.6, y0: 3.1, y1: 3.9, kind: 'gondola', tiers: 3 },
+      fresh:    { x0: 6.6,  x1: 10.4, y0: 6.3, y1: 7.3, kind: 'open', tiers: 2, low: true },
+      icecream: { x0: 14.6, x1: 21.4, y0: 6.3, y1: 7.3, kind: 'chest' }
     },
-    corridors: [6.4, 13.3, 20.8],
-    door: { x: 12.0, y: 11.6 },
-    entry: { x: 12.0, y: 9.6 },
-    registers: [{ x: 2.4, y: 9.9, sx: 2.4, sy: 8.7 }, { x: 4.6, y: 9.9, sx: 4.6, sy: 8.7 }],
-    kiosk: { x: 7.4, y: 9.9 },
-    queue: { x: 6.2, y: 10.9, dx: 0.85 },      // 줄은 오른쪽으로 늘어남
-    back: { x: 3.4, y: 5.8 },                  // 창고 안 대기 자리
-    backDoor: { x: 5.6, y: 5.8 },
-    dock: { x: 0.9, y: 5.8 },                  // 입고 검수 자리
-    bin: { x: 4.6, y: 7.4 }                    // 폐기통
+    counter: { x0: 0.6, x1: 6.0, y0: 8.7, y1: 9.4 },
+    registers: [{ x: 2.0, y: 9.95, sx: 2.0, sy: 8.25 }, { x: 4.4, y: 9.95, sx: 4.4, sy: 8.25 }],
+    kiosk: { x: 6.9, y: 9.95 },
+    queue: { x: 7.3, y: 10.6, dx: 0.8 },      // 줄은 오른쪽(문 쪽)으로 늘어남
+    door: { x: 12.6, y: 11.7 }, exitY: 12.6,
+    back: { x: 3.0, y: 2.9 },                  // 창고 안 대기 자리
+    backDoor: { x: 3.7, y: 4.8 },              // 카트에 싣는 자리(창고 문 안쪽)
+    dock: { x: 1.2, y: 4.6 },                  // 입고 검수 자리(팔레트 앞)
+    rest: { x: 2.7, y: 5.05 },
+    aisleBox: { x: 5.2, y: 4.9 }               // 창고가 넘치면 상자를 쌓는 통로(창고 문 앞)
   };
-  // SKU마다 매대 위 자리(칸 좌표)
-  P.forEach(function (p) {
-    var s = L.shelves[p.category], list = BY_CAT[CAT_IDX[p.category]], i = list.indexOf(p), n = list.length;
-    if (s.kind === 'wall') {
-      var len = s.y1 - s.y0 + 1;
-      p.slot = { x: s.x0, y: s.y0 + len * i / n, w: 1, h: len / n, vertical: true };
-      p.stand = { x: s.frontX, y: s.y0 + len * (i + 0.5) / n };
-    } else {
-      var lenx = s.x1 - s.x0 + 1;
-      p.slot = { x: s.x0 + lenx * i / n, y: s.y, w: lenx / n, h: 1 };
-      p.stand = { x: s.x0 + lenx * (i + 0.5) / n, y: s.front };
-    }
+  // SKU마다 매대 위 자리: 앞줄 칸 수에 비례한 세로 띠. 손님은 띠 앞 바닥에 섬
+  CATS.forEach(function (c, ci) {
+    var s = L.shelves[c.id], list = BY_CAT[ci], tot = 0, x = s.x0;
+    list.forEach(function (p) { tot += p.face; });
+    list.forEach(function (p) {
+      var w = (s.x1 - s.x0) * p.face / tot;
+      p.slot = { x: x, w: w, y0: s.y0, y1: s.y1 };
+      p.stand = { x: x + w / 2, y: s.y1 + 0.45 };
+      x += w;
+    });
   });
 
-  // 통로를 따라 가는 경로(ㄱ자). 가로 통로 위 점끼리는 바로, 줄이 다르면 세로 통로로.
-  function aisleY(y) {
-    var rows = [1.35, 2.45, 5.45, 6.45, 9.6, 10.9, 11.6, 5.8];
-    var best = rows[0], bd = 99;
-    rows.forEach(function (r) { var d = Math.abs(r - y); if (d < bd) { bd = d; best = r; } });
-    return best;
-  }
-  function route(a, b) {
-    var pts = [];
-    if (Math.abs(a.y - b.y) < 0.3) { pts.push({ x: b.x, y: b.y }); return pts; }
-    // 오른쪽 냉장 벽 앞(세로 통로) 처리
-    var ax = a.x > 21.5 ? 20.8 : a.x, bx = b.x > 21.5 ? 20.8 : b.x;
-    if (a.x > 21.5) pts.push({ x: 20.8, y: a.y });
-    var inBackA = a.x < 6 && a.y < 8, inBackB = b.x < 6 && b.y < 8;
-    var cx;
-    if (inBackA || inBackB) cx = 6.4;
-    else {
-      var best = 99;
-      L.corridors.forEach(function (c) { var d = Math.abs(ax - c) + Math.abs(bx - c); if (d < best) { best = d; cx = c; } });
-      // 둘 다 아래 계산대 구역이면 바로
-      if (a.y > 9 && b.y > 9) { pts.push({ x: b.x, y: a.y }); pts.push({ x: b.x, y: b.y }); return pts; }
+  // ---------- 길 찾기: 0.5칸 격자, 막힌 칸 피해서 가고 직선으로 펴기 ----------
+  var NR = 0.5, NX = L.W / NR, NY = L.H / NR;
+  function inR(x, y, r, pad) { pad = pad || 0; return x >= r.x0 - pad && x < r.x1 + pad && y >= r.y0 - pad && y < r.y1 + pad; }
+  function blockedAt(x, y, cust) {
+    if (x < 0 || y < 0 || x >= L.W || y >= L.H) return true;
+    for (var k in L.shelves) if (inR(x, y, L.shelves[k])) return true;
+    if (inR(x, y, L.counter) || inR(x, y, L.rack) || inR(x, y, L.pallet) || inR(x, y, L.bench)) return true;
+    // 창고 벽(오른쪽 벽에 문)
+    if (x >= 4.2 && x < 4.8 && y < 6.3 && !(y >= 4.2 && y < 5.4)) return true;
+    if (y >= 5.8 && y < 6.3 && x < 4.8) return true;
+    if (cust) {
+      if (x < 4.8 && y < 6.3) return true;            // 창고는 직원만
+      if (x < 6.2 && y >= 6.3 && y < 8.7) return true; // 계산대 안쪽
     }
-    var ay = inBackA ? 5.8 : a.y;
-    if (inBackA && Math.abs(a.y - 5.8) > 0.2) pts.push({ x: a.x, y: 5.8 });
-    pts.push({ x: cx, y: ay });
-    var by = inBackB ? 5.8 : b.y;
-    pts.push({ x: cx, y: by });
-    if (b.x > 21.5) { pts.push({ x: 20.8, y: by }); }
-    pts.push({ x: inBackB ? b.x : b.x, y: by });
-    if (inBackB && Math.abs(b.y - 5.8) > 0.2) pts.push({ x: b.x, y: b.y });
-    return pts;
+    return false;
   }
+  var GRID = { s: new Uint8Array(NX * NY), c: new Uint8Array(NX * NY) };
+  for (var gy = 0; gy < NY; gy++) for (var gx = 0; gx < NX; gx++) {
+    GRID.s[gy * NX + gx] = blockedAt((gx + 0.5) * NR, (gy + 0.5) * NR, false) ? 1 : 0;
+    GRID.c[gy * NX + gx] = blockedAt((gx + 0.5) * NR, (gy + 0.5) * NR, true) ? 1 : 0;
+  }
+  function cellOf(x, y) { return Math.max(0, Math.min(NY - 1, Math.floor(y / NR))) * NX + Math.max(0, Math.min(NX - 1, Math.floor(x / NR))); }
+  function nearFree(c, g) {
+    if (!g[c]) return c;
+    var cx = c % NX, cy = (c / NX) | 0;
+    for (var r = 1; r < 6; r++) for (var dy = -r; dy <= r; dy++) for (var dx = -r; dx <= r; dx++) {
+      var x = cx + dx, y = cy + dy; if (x < 0 || y < 0 || x >= NX || y >= NY) continue;
+      if (!g[y * NX + x]) return y * NX + x;
+    }
+    return c;
+  }
+  function clear(g, x0, y0, x1, y1) {
+    var d = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)), n = Math.ceil(d / 0.2);
+    for (var k = 1; k < n; k++) {
+      var x = x0 + (x1 - x0) * k / n, y = y0 + (y1 - y0) * k / n;
+      if (g[cellOf(x, y)]) return false;
+      // 모서리 스치는 것도 피함
+      if (g[cellOf(x + 0.12, y + 0.12)] || g[cellOf(x - 0.12, y - 0.12)] || g[cellOf(x + 0.12, y - 0.12)] || g[cellOf(x - 0.12, y + 0.12)]) return false;
+    }
+    return true;
+  }
+  var PATHS = {};
+  var BFS_PREV = new Int32Array(NX * NY), BFS_Q = new Int32Array(NX * NY);
+  function cellPath(a, b, g) {
+    if (a === b) return [a];
+    BFS_PREV.fill(-1); BFS_PREV[a] = a;
+    var h = 0, t = 0; BFS_Q[t++] = a;
+    while (h < t) {
+      var c = BFS_Q[h++]; if (c === b) break;
+      var cx = c % NX, nb = [cx > 0 ? c - 1 : -1, cx < NX - 1 ? c + 1 : -1, c - NX, c + NX];
+      for (var k = 0; k < 4; k++) { var n = nb[k]; if (n < 0 || n >= NX * NY || g[n] || BFS_PREV[n] >= 0) continue; BFS_PREV[n] = c; BFS_Q[t++] = n; }
+    }
+    if (BFS_PREV[b] < 0) return [a, b];
+    var out = [b]; while (out[0] !== a) out.unshift(BFS_PREV[out[0]]);
+    return out;
+  }
+  function route(a, b, cust) {
+    if (cust == null) cust = !a.kind;
+    var g = cust ? GRID.c : GRID.s;
+    var ca = nearFree(cellOf(a.x, a.y), g), cb = nearFree(cellOf(b.x, b.y), g), key = (cust ? 'c' : 's') + ca + ':' + cb;
+    var pts = PATHS[key];
+    if (!pts) {
+      var cells = cellPath(ca, cb, g);
+      pts = cells.map(function (c) { return { x: (c % NX + 0.5) * NR, y: (((c / NX) | 0) + 0.5) * NR }; });
+      // 직선으로 펴기(보이는 데까지 건너뜀)
+      var out = [pts[0]], i = 0;
+      while (i < pts.length - 1) {
+        var j = pts.length - 1;
+        while (j > i + 1 && !clear(g, pts[i].x, pts[i].y, pts[j].x, pts[j].y)) j--;
+        out.push(pts[j]); i = j;
+      }
+      PATHS[key] = pts = out;
+    }
+    var res = [];
+    // 첫 점(내 칸 가운데)은 바로 다음 점이 보이면 건너뜀
+    for (var k = 0; k < pts.length; k++) {
+      if (k === 0 && pts.length > 1 && clear(g, a.x, a.y, pts[1].x, pts[1].y)) continue;
+      if (k === pts.length - 1) break;
+      res.push({ x: pts[k].x, y: pts[k].y });
+    }
+    res.push({ x: b.x, y: b.y });
+    return res;
+  }
+  function exitPath(c) { var pth = route(c, L.door, true); pth.push({ x: L.door.x, y: L.exitY }); return pth; }
 
   // ---------- 손님 흐름(같은 날·같은 상권이면 같은 손님) ----------
   function dowOf(startDow, d) { return (startDow + d) % 7; }   // 0=일
@@ -252,11 +326,11 @@ var SD = (function () {
     this.ai = opts.ai || null;          // AI 레벨(2) 또는 null
     this.name = opts.name;
     this.r = rng(world.seed + ':store:' + (opts.rngKey || 'x'));
-    this.inv = P.map(function () { return { ledger: 0, shelf: [], back: [], countedDay: -1 }; });
+    this.inv = P.map(function () { return { ledger: 0, shelf: [], back: [], countedDay: -1, why: {}, fifo: 0 }; });
     this.customers = [];
     this.queue = [];
     this.staff = [];
-    this.kiosk = false; this.cctv = false;
+    this.kiosk = false; this.cctv = false; this.rack = false;
     this.orders = {};          // 들어오는 날 → [qty...]
     this.override = {};        // 들어오는 날 → {idx: qty}  (플레이어가 고친 것)
     this.deliv = [];           // 오늘 들어온 줄(검수용)
@@ -280,10 +354,20 @@ var SD = (function () {
   SP.shelfAlive = function (i) { return this.alive(this.inv[i].shelf); };
   SP.actual = function (i) { var v = this.inv[i]; return v.shelf.length + v.back.length; };
   SP.st = function () { return this.stats[this.w.day]; };
+  // 상온 창고: 매대를 꽉 채우고도 남는 것만 창고에 감(섞은 상자 하나 = BOX개). 넘치면 통로에 쌓임
+  SP.room = function () { return C.ROOM + (this.rack ? C.RACK_ADD : 0); };
+  SP.storedOf = function (i) { var p = P[i], v = this.inv[i]; return p.zone === 'amb' ? Math.max(0, v.shelf.length + v.back.length - p.cap) : 0; };
+  SP.boxesOf = function (i) { return this.storedOf(i) / C.BOX; };
+  SP.crates = function () { var n = 0; for (var i = 0; i < P.length; i++) n += this.storedOf(i); return Math.ceil(n / C.BOX - 1e-9); };
+  SP.aisle = function () { return Math.max(0, this.crates() - this.room()); };
+  // 냉장·냉동 입고 상자(검수대에 놓인 채 아직 매대에 못 넣은 것)
+  SP.dockUnits = function () { var n = 0; for (var i = 0; i < P.length; i++) if (P[i].zone !== 'amb') n += this.inv[i].back.length; return n; };
+  SP.addWhy = function (i, k, n) { var w = this.inv[i].why; w[k] = (w[k] || 0) + n; };
   SP.newStats = function () {
     return { sales: 0, cogs: 0, waste: 0, wasteUnits: 0, shrink: 0, missBilled: 0, labor: 0, fees: 0,
-      stockouts: 0, attempts: 0, lost: 0, lostQueue: 0, customers: 0, crossIn: 0, crossOut: 0,
-      found: 0, foundUnits: 0, caught: 0, units: 0 };
+      stockouts: 0, attempts: 0, lost: 0, lostQueue: 0, lostAisle: 0, customers: 0, crossIn: 0, crossOut: 0,
+      found: 0, foundUnits: 0, caught: 0, units: 0, soWhy: { ledger: 0, shelve: 0, order: 0 },
+      overWaste: 0, lateWaste: 0, fifoWaste: 0, expWaste: 0, checkSlip: 0, scanSlip: 0, aisleLoss: 0, aisleMax: 0 };
   };
   SP.emit = function (ev) { if (this.isPlayer) { ev.t = this.w.t; ev.day = this.w.day; this.events.push(ev); } };
 
@@ -292,7 +376,8 @@ var SD = (function () {
     // 첫날 아침 재고: 하루 반치, 매대 채우고 나머지는 창고
     P.forEach(function (p, i) {
       var v = self.inv[i];
-      var n = Math.round(p.base * (p.perish ? 1.15 : 1.6));
+      var n = Math.round(p.base * (p.perish ? 1.0 : 1.4));
+      if (p.zone !== 'amb') n = Math.min(n, p.cap);
       for (var k = 0; k < n; k++) {
         var exp = p.shelf_life_days >= 999 ? 9999 : Math.min(p.shelf_life_days, 30) - 1;
         if (k < p.cap) v.shelf.push(exp); else v.back.push(exp);
@@ -302,13 +387,17 @@ var SD = (function () {
     });
     // 전 점장이 남긴 장부 오류: 장부엔 있는데 실물은 없음(같은 날이면 모두 같음)
     var r = rng(this.w.seed + ':ghost');
-    var picks = ['rice', 'drink', 'instant', 'liquor', 'snack'].map(function (cat) {
-      return P.filter(function (p) { return p.category === cat && p.base >= 8; });
+    // 장부가 넉넉해 보여서 자동 발주가 안 나감 → 실사 전까지 매대가 계속 빔
+    var picks = ['drink', 'instant', 'liquor', 'snack'].map(function (cat) {
+      return P.filter(function (p) { return p.category === cat && p.base >= 6; });
     });
     picks.forEach(function (list) {
-      var p = r.pick(list), v = self.inv[p.idx];
+      // 잘 나가고 딴 걸로 잘 안 바꾸는 것 중 하나(찾으러 온 손님이 많아서 비면 티가 남)
+      list.sort(function (a, b) { return b.base * (1 - b.sub) - a.base * (1 - a.sub); });
+      var p = r.pick(list.slice(0, 2)), v = self.inv[p.idx];
       v.shelf = []; v.back = [];
-      v.ledger = Math.max(5, Math.round(p.base * 0.9));
+      v.ledger = Math.round(p.base * 2.4) + 2;
+      v.why.init = v.ledger;
     });
     this.stats[0] = this.newStats();
     this.hireDefault();
@@ -470,10 +559,45 @@ var SD = (function () {
     var m = 1;
     if (method === 'today') { var wt = w.weather.actual[d]; m = wMult(p, wt) * WEATHER[wt].traffic; }
     else if (method === 'forecast') { var wf = w.weather.forecast[arr] || 'cloud'; m = wMult(p, wf) * WEATHER[wf].traffic; }
-    var target = F * m * (p.perish ? C.PERISH_TGT : 2.2);
-    if (!p.perish) target = Math.max(target, p.cap + F * 0.5);
-    return Math.max(0, Math.round(target - Math.max(0, proj)));
+    var target;
+    // 시스템은 매대 자리를 앎: 냉장·냉동은 자리만큼만, 상온은 매대 꽉 + 하루 반치
+    if (p.zone === 'amb') target = Math.max(F * m * C.AMB_DAYS, Math.min(p.cap, F * m * 3));
+    else if (p.perish) target = Math.min(p.cap, F * m * C.PERISH_TGT);
+    else target = Math.min(p.cap, F * m * (p.zone === 'frozen' ? 2 : 1.4));
+    var q = Math.max(0, Math.round(target - Math.max(0, proj)));
+    if (p.zone !== 'amb') {
+      // 냉장·냉동은 자리가 끝: 덜 팔려도 넘치지 않게(장부 기준, 판매는 넉넉히 덜 잡음)
+      var low = v.ledger - F * frac * 0.6;
+      for (var d2 = d + 1; d2 < arr; d2++) low += ((this.orders[d2] ? this.orders[d2][i] : 0) || 0) - F * 0.6;
+      low -= Math.min(exp, Math.max(0, v.ledger));
+      q = Math.min(q, Math.max(0, Math.floor(p.cap - Math.max(0, low))));
+    }
+    return q;
   };
+  // 들어오는 날 아침 예상 재고(장부 기준, 시스템이 아는 만큼). slow=판매를 덜 잡음(넘칠 걱정용)
+  SP.projAt = function (i, arr, slow) {
+    var v = this.inv[i], d = this.w.day, F = this.forecast(i) * (slow ? 0.6 : 1);
+    var frac = Math.max(0, Math.min(1, (C.CLOSE - Math.max(C.OPEN, this.w.t)) / C.DAY_MIN));
+    var proj = v.ledger - F * frac, exp = 0, all = v.shelf.concat(v.back);
+    for (var dd = d + 1; dd < arr; dd++) proj += ((this.orders[dd] ? this.orders[dd][i] : 0) || 0) - F;
+    for (var k = 0; k < all.length; k++) if (all[k] < arr) exp++;
+    return Math.max(0, proj - Math.min(exp, Math.max(0, v.ledger)));
+  };
+  // 발주서 옆 자리 전망: 상온 창고 상자, 냉장·냉동 남는 자리와 넘칠 개수
+  SP.outlook = function (arr) {
+    var o = { amb: 0, room: this.room(), cold: { left: 0, over: 0 }, frozen: { left: 0, over: 0 } };
+    for (var i = 0; i < P.length; i++) {
+      var p = P[i], q = this.orderQty(i, arr);
+      if (p.zone === 'amb') o.amb += Math.max(0, this.projAt(i, arr) + q - p.cap);
+      else {
+        var z = o[p.zone], st = this.projAt(i, arr, true) + q;
+        z.over += Math.max(0, Math.round(st - p.cap)); z.left += Math.max(0, Math.round(p.cap - st));
+      }
+    }
+    o.amb = Math.ceil(o.amb / C.BOX - 1e-9);
+    return o;
+  };
+  SP.overAt = function (i, arr, q) { var p = P[i]; return p.zone === 'amb' ? 0 : Math.max(0, Math.round(this.projAt(i, arr, true) + q - p.cap)); };
   SP.orderDay = function () {   // 지금 고칠 수 있는 발주서가 들어오는 날
     var d = this.w.day;
     var arr = this.w.t < C.CUTOFF ? d + 1 : d + 2;
@@ -500,19 +624,33 @@ var SD = (function () {
     var d = this.w.day, o = this.orders[d];
     this.deliv = [];
     if (!o) return;
-    var r = rng(this.w.seed + ':miss:' + d + ':' + (this.isPlayer ? 'p' : 'a'));
-    var rr = rng(this.w.seed + ':miss:' + d);   // 같은 날 같은 품목이 빠지게(공정)
+    var rr = rng(this.w.seed + ':miss:' + d);   // 같은 날 같은 품목이 덜 오게(공정)
+    var st = this.st(), over = { cold: [], frozen: [] };
     for (var i = 0; i < P.length; i++) {
-      var q = o[i]; if (!q) continue;
+      var q = o[i], roll = rr(), part = rr(); if (!q) continue;
       var p = P[i], v = this.inv[i];
-      var miss = rr() < C.MISS_P;
-      r();
-      var got = miss ? 0 : q;
+      // 입고 오류는 드묾: 한 줄에서 일부가 덜 옴
+      var short = roll < C.MISS_P ? Math.max(1, Math.min(q, Math.round(q * (0.3 + part * 0.5)))) : 0;
+      var got = q - short, thrown = 0;
       var exp = p.shelf_life_days >= 999 ? 9999 : d + p.shelf_life_days - 1;
-      for (var k = 0; k < got; k++) v.back.push(exp);
-      v.ledger += q;
+      if (p.zone !== 'amb') {
+        // 냉장·냉동은 매대가 끝: 자리가 없으면 못 넣고 버림
+        var room = Math.max(0, p.cap - v.shelf.length - v.back.length);
+        thrown = Math.max(0, got - room);
+        if (thrown) { st.overWaste += thrown; st.wasteUnits += thrown; st.waste += thrown * p.cost; over[p.zone].push({ i: i, n: thrown }); }
+      }
+      for (var k = 0; k < got - thrown; k++) v.back.push(exp);
+      v.ledger += q - thrown;
       this.deliv.push({ i: i, ordered: q, got: got, checked: false });
     }
+    var self = this;
+    ['cold', 'frozen'].forEach(function (z) {
+      var list = over[z]; if (!list.length) return;
+      list.sort(function (a, b) { return b.n - a.n; });
+      var n = list.reduce(function (a, b) { return a + b.n; }, 0);
+      self.emit({ type: 'over', sku: list[0].i, big: true, n: n,
+        text: (z === 'cold' ? '냉장 매대' : '냉동고') + '에 자리가 없어 ' + josa(P[list[0].i].name, '을', '를') + ' 포함해 ' + n + '개를 버렸어요. 냉장·냉동은 창고가 없어요.' });
+    });
   };
 
   // ---------- 하루 시작·끝 ----------
@@ -531,6 +669,7 @@ var SD = (function () {
     this.regs.forEach(function (R) { R.busy = null; R.t = 0; });
     if (this.kiosk) this.st().fees += C.KIOSK_FEE;
     if (this.cctv) this.st().fees += C.CCTV_FEE;
+    if (this.rack) this.st().fees += C.RACK_FEE;
     // 분실 일정
     var r = rng(this.w.seed + ':shrink:' + d);
     this.shrinkPlan = [];
@@ -551,14 +690,34 @@ var SD = (function () {
     this.customers.forEach(function (c) { if (c.state !== 'exit' && c.got) c.got.forEach(function (g) { self.inv[g.i].shelf.push(g.e); }); c.got = []; });
     this.queue = []; this.customers = [];
     // 검수 안 된(또는 검수에서 놓친) 줄 중 안 온 것도 돈은 나감
-    this.deliv.forEach(function (l) { if ((!l.checked || l.slipped) && l.got < l.ordered) st.missBilled += (l.ordered - l.got) * P[l.i].cost; });
-    // 오늘 밤 유통기한 끝 → 폐기 등록(장부에서도 빠짐)
+    // 검수 안 된(또는 검수에서 놓친) 줄 중 덜 온 것: 돈도 나가고 장부엔 그대로 남음(실사 전까지)
+    this.deliv.forEach(function (l) {
+      if ((!l.checked || l.slipped) && l.got < l.ordered) { st.missBilled += (l.ordered - l.got) * P[l.i].cost; self.addWhy(l.i, 'miss', l.ordered - l.got); }
+    });
+    var before = st.wasteUnits;
     P.forEach(function (p, i) {
-      var v = self.inv[i], n = 0;
+      var v = self.inv[i], n = 0, late = 0;
+      // 냉장·냉동 상자를 매대에 못 넣고 하루를 넘기면 버림
+      if (p.zone !== 'amb' && v.back.length) { late = v.back.length; v.back = []; st.lateWaste += late; }
+      // 오늘 밤 유통기한 끝 → 폐기 등록(장부에서도 빠짐)
       [v.shelf, v.back].forEach(function (lots) { for (var k = lots.length - 1; k >= 0; k--) if (lots[k] <= d) { lots.splice(k, 1); n++; } });
+      if (n && v.fifo) st.fifoWaste += Math.min(n, v.fifo);
+      st.expWaste += n;
+      v.fifo = 0;
+      n += late;
       if (n) { st.waste += n * p.cost; st.wasteUnits += n; v.ledger = Math.max(0, v.ledger - n); }
     });
-    if (st.wasteUnits) this.emit({ type: 'info', text: '문 닫고 폐기 ' + st.wasteUnits + '개(원가 ' + won(st.waste) + '원)를 정리했어요.' });
+    // 통로에 밤새 쌓인 상자: 치이고 섞이며 몇 개가 없어짐(장부는 그대로)
+    var ai = this.aisle(), rl = rng(this.w.seed + ':aisle:' + d + (this.isPlayer ? 'p' : 'a'));
+    for (var b = 0; b < ai; b++) {
+      if (rl() > 0.5) continue;
+      var cand = P.filter(function (p) { return p.zone === 'amb' && self.inv[p.idx].back.length; });
+      if (!cand.length) break;
+      var q = cand[Math.floor(rl() * cand.length)], v2 = self.inv[q.idx], k2 = Math.min(v2.back.length, 1 + Math.floor(rl() * 2));
+      v2.back.splice(0, k2); st.aisleLoss += k2; st.shrink += k2 * q.cost; self.addWhy(q.idx, 'aisle', k2);
+    }
+    var wn = st.wasteUnits - before + st.overWaste;
+    if (st.wasteUnits - before) this.emit({ type: 'info', text: '문 닫고 폐기 ' + (st.wasteUnits - before) + '개를 정리했어요.' + (st.lateWaste ? ' 냉장 상자 ' + st.lateWaste + '개는 매대에 못 넣어서 버렸어요.' : '') });
     if (this.ai) this.aiNight();
   };
   SP.profit = function (d) {
@@ -589,7 +748,7 @@ var SD = (function () {
       for (var q = 0; q < e.k; q++) {
         if (this.takeAlive(v.shelf) == null) break; gone++;
       }
-      if (gone) st.shrink += gone * P[e.i].cost;
+      if (gone) { st.shrink += gone * P[e.i].cost; this.addWhy(e.i, 'shrink', gone); }
     }
     // 마감 할인: AI는 바로 정하고, 플레이어가 안 고르면 21시에 '남으면 폐기'로
     var dd = w.day;
@@ -598,6 +757,7 @@ var SD = (function () {
       else if (this.ai) this.aiDiscount();
       else if (t >= C.DISC_LAST) this.decideDiscount(false, true);
     }
+    var ai0 = this.aisle(); if (ai0 > st.aisleMax) st.aisleMax = ai0;
     // 손님 도착
     var arr = w.arrivals[this.isPlayer ? 'p' : 'a'];
     while (arr.length && arr[0].t <= t) this.spawn(arr.shift());
@@ -613,8 +773,12 @@ var SD = (function () {
     return null;
   };
   // 매대에 놓기: 기력 있는 직원은 오래된 걸 앞으로(선입선출), 지친 직원은 새 걸 그냥 앞에
-  SP.place = function (lots, e, s) {
-    if (s && s.energy < C.E_TIRED) { lots.push(e); return; }
+  SP.place = function (i, e, s) {
+    var lots = this.inv[i].shelf;
+    if (s && s.energy < C.E_TIRED) {
+      if (lots.length && lots[lots.length - 1] < e) this.inv[i].fifo++;   // 오래된 게 새 것 뒤로 밀림
+      lots.push(e); return;
+    }
     var k = 0; while (k < lots.length && lots[k] >= e) k++;
     lots.splice(k, 0, e);
   };
@@ -632,9 +796,17 @@ var SD = (function () {
       }
     }
     this.st().customers++;
+    this.customers.push(c);
+    // 통로에 상자가 쌓여 있으면 그냥 돌아가는 손님이 생김
+    var ai = this.aisle();
+    if (ai && !a.deal && this.r() < Math.min(C.AISLE_MAX, ai * C.AISLE_P)) {
+      if (this.isPlayer) c.bubble = { text: '통로가 막혔네…', until: this.w.t + 25, bad: true };
+      this.st().lostAisle++;
+      if (this.isPlayer && !(this.lastAisleMsg > this.w.t - 60)) { this.lastAisleMsg = this.w.t; this.emit({ type: 'aisle', text: '창고가 넘쳐 통로에 상자 ' + ai + '개가 쌓였어요. 손님이 길이 막혀 돌아갔어요.' }); }
+      this.leave(c, 'aisle'); return;
+    }
     c.path = route(c, P[c.want[0]].stand);
     c.state = 'toShelf';
-    this.customers.push(c);
   };
   SP.tickCustomers = function (dt) {
     var w = this.w;
@@ -669,13 +841,19 @@ var SD = (function () {
     if (c.deal) {   // 할인 보고 온 손님: 있으면 사고, 없으면 조용히 감
       var de = this.takeAlive(v.shelf);
       if (de != null) { c.got.push({ i: i, e: de, disc: !!this.disc[i] && de <= this.w.day }); c.path = route(c, { x: L.queue.x + Math.min(this.queue.length, C.QUEUE_MAX - 1) * L.queue.dx, y: L.queue.y }); c.state = 'toQueue'; }
-      else { c.state = 'exit'; c.path = route(c, L.door); c.path.push({ x: L.door.x, y: 12.6 }); }
+      else { c.state = 'exit'; c.path = exitPath(c); }
       return;
     }
     st.attempts++;
     st.catAtt = st.catAtt || {}; st.catAtt[p.category] = (st.catAtt[p.category] || 0) + 1;
     var e = this.takeAlive(v.shelf);
-    if (e == null) { st.catSO = st.catSO || {}; st.catSO[p.category] = (st.catSO[p.category] || 0) + 1; }
+    if (e == null) {
+      st.catSO = st.catSO || {}; st.catSO[p.category] = (st.catSO[p.category] || 0) + 1;
+      // 결품 원인: 창고(검수대)엔 있는데 안 채움 / 장부엔 있는데 실물 없음 / 아예 모자람
+      var why = this.alive(v.back) > 0 ? 'shelve' : v.ledger > 0 ? 'ledger' : 'order';
+      st.soWhy[why]++;
+      st.soSku = st.soSku || {}; st.soSku[i] = (st.soSku[i] || 0) + 1;
+    }
     if (e != null) {
       c.got.push({ i: i, e: e, disc: !!this.disc[i] && e <= this.w.day });
     } else {
@@ -690,6 +868,8 @@ var SD = (function () {
       if (!done) {
         c.failed++;
         if (!c.lastMiss) c.lastMiss = i;
+        // 사러 온 그 물건(첫 번째)이 없으면 다른 것도 안 사고 나가기도 함
+        if (!c.got.length && c.orig && c.orig[0] === i && !c.cross && this.r() < C.MAIN_LEAVE) c.want = [];
         if (this.isPlayer && this.r() < 0.6) c.bubble = { text: josa(shortName(p), '이', '가') + ' 없네…', until: this.w.t + 22, bad: true };
       }
     }
@@ -706,7 +886,7 @@ var SD = (function () {
     var st = this.st(), self = this;
     if (c.deal) {
       c.got.forEach(function (g) { self.inv[g.i].shelf.push(g.e); }); c.got = [];
-      c.state = 'leave'; c.path = route(c, L.door); c.path.push({ x: L.door.x, y: 12.6 }); return;
+      c.state = 'leave'; c.path = exitPath(c); return;
     }
     st.lost++;
     if (why === 'queue') {
@@ -729,8 +909,7 @@ var SD = (function () {
       }
     }
     c.state = 'leave';
-    c.path = route(c, L.door);
-    c.path.push({ x: L.door.x, y: 12.6 });
+    c.path = exitPath(c);
   };
   // 받침 보고 조사 고르기(을/를, 이/가)
   function josa(word, a, b) {
@@ -769,7 +948,7 @@ var SD = (function () {
     c.got.forEach(function (g) {
       var i = g.i, p = P[i];
       // 기력이 바닥난 직원은 가끔 안 찍음: 물건은 나갔는데 돈도 장부도 그대로
-      if (cashier && cashier.energy < C.E_SPENT && self.r() < C.SCAN_SLIP) { st.shrink += p.cost; st.scanSlip = (st.scanSlip || 0) + 1; return; }
+      if (cashier && cashier.energy < C.E_SPENT && self.r() < C.SCAN_SLIP) { st.shrink += p.cost; st.scanSlip++; self.addWhy(i, 'scan', 1); if (self.isPlayer && !cashier.bubble) cashier.bubble = { text: '어, 삑 했나…', until: self.w.t + 20 }; return; }
       var price = g.disc ? Math.round(p.price * (1 - C.DISC) / 10) * 10 : p.price;
       st.sales += price; st.cogs += p.cost; st.units++;
       if (g.disc) { st.discUnits = (st.discUnits || 0) + 1; st.discSales = (st.discSales || 0) + price; }
@@ -778,7 +957,7 @@ var SD = (function () {
     });
     this.regs[r].busy = null;
     c.state = 'exit';
-    c.path = route(c, L.door); c.path.push({ x: L.door.x, y: 12.6 });
+    c.path = exitPath(c);
   };
 
   // ---------- 직원 ----------
@@ -792,7 +971,7 @@ var SD = (function () {
       if (s.state === 'rest') s.energy = Math.min(100, s.energy + C.E_REST * dt);
       else s.energy = Math.max(0, s.energy - (busy ? C.E_WORK : C.E_IDLE) * dt);
       if (s.state === 'leaving') { if (move(s, C.STAFF_SPEED * dt)) this.staff.splice(k, 1); continue; }
-      var sp = C.STAFF_SPEED * (0.75 + 0.25 * eff(s)) * dt;
+      var sp = C.STAFF_SPEED * (0.75 + 0.25 * eff(s)) * (s.errand ? 1.5 : 1) * dt;   // 검수·실사는 잠깐 다녀오는 일이라 서두름
       if (s.path.length) { s.moving = true; if (!move(s, sp)) continue; }
       s.moving = false;
       if (s.errand) {
@@ -809,7 +988,7 @@ var SD = (function () {
     }
   };
   SP.doRest = function (s) {
-    var spot = { x: 2.6 + 0.6 * (s.id % 3), y: 7.0 };
+    var spot = { x: L.rest.x + 0.55 * (s.id % 3), y: L.rest.y };
     if (dist(s, spot) > 0.1) { s.path = route(s, spot); s.state = 'walk'; return; }
     s.state = 'rest';
   };
@@ -845,7 +1024,7 @@ var SD = (function () {
       s.timer += dt;
       while (s.timer >= C.SHELVE_MIN && s.carry.length && s.carry[0].i === i) {
         if (v.shelf.length >= p.cap) { v.back.push(s.carry.shift().e); continue; }
-        s.timer -= C.SHELVE_MIN; this.place(v.shelf, s.carry.shift().e, s);
+        s.timer -= C.SHELVE_MIN; this.place(i, s.carry.shift().e, s);
       }
       if (!s.carry.length) { s.carryIdx = null; s.carryCat = null; s.timer = 0; }
       return;
@@ -858,6 +1037,7 @@ var SD = (function () {
         var need = self.shelveNeed(q.idx); if (need <= 0) return;
         var al = self.alive(self.inv[q.idx].shelf), fill = al / q.cap;
         sc += (1 - fill) * (1 - fill) * (q.base + 2) * (al === 0 ? 3 : 1);
+        if (q.zone !== 'amb') sc += need * 3;   // 냉장·냉동 상자는 먼저(밖에 두면 상함)
       });
       if (this.staff.some(function (o) { return o !== s && o.carryCat === CATS[c].id; })) sc *= 0.15;
       if (sc > bs) { bs = sc; best = c; }
@@ -893,12 +1073,12 @@ var SD = (function () {
       s.timer = 0; line.checked = true;
       if (line.got < line.ordered) {
         // 지친 직원은 빈 상자를 놓침: 확인한 줄로 넘어가지만 장부·청구는 그대로
-        if (s.energy < C.E_TIRED && this.r() < C.CHECK_SLIP) { line.slipped = true; return; }
+        if (s.energy < C.E_TIRED && this.r() < C.CHECK_SLIP) { line.slipped = true; this.st().checkSlip++; s.bubble = { text: '꾸벅…', until: this.w.t + 25 }; return; }
         var diff = line.ordered - line.got;
         this.inv[line.i].ledger -= diff;
         this.st().caught++;
         s.bubble = { text: '안 왔어요!', until: this.w.t + 30, bad: true };
-        this.emit({ type: 'caught', sku: line.i, big: true, ordered: line.ordered, got: line.got, text: '검수: ' + P[line.i].name + ' ' + line.ordered + '개 온다더니 ' + line.got + '개. 장부 고치고 청구에서 뺐어요.' });
+        this.emit({ type: 'caught', sku: line.i, big: true, ordered: line.ordered, got: line.got, text: '검수: ' + P[line.i].name + ' ' + line.ordered + '개 온다더니 ' + line.got + '개. 장부를 고치고 청구에서 뺐어요.' });
       }
     }
   };
@@ -909,26 +1089,37 @@ var SD = (function () {
       var list = BY_CAT[CAT_IDX[er.cat]], pick = null;
       for (var b = 0; b < list.length; b++) if (!er.done[list[b].idx]) { pick = list[b].idx; break; }
       if (pick == null) {
-        if (this.countQueue.length) { er.cat = this.countQueue.shift(); er.done = {}; return; }
+        if (this.countQueue.length) { er.cat = this.countQueue.shift(); er.done = {}; er.at = false; return; }
         this.endErrand(s); return;
       }
       s.target = pick; s.timer = 0;
-      s.path = route(s, P[pick].stand); s.state = 'walk'; return;
+      // 카테고리 앞에 한 번 가서 PDA로 차례로 셈(품목마다 따로 걷지 않음)
+      if (!er.at) { s.path = route(s, catSpot(er.cat)); s.state = 'walk'; er.at = true; return; }
     }
+    if (s.path.length) { s.state = 'walk'; return; }
     s.state = 'work'; s.timer += dt;
     if (s.timer >= C.COUNT_MIN) {
       var i = s.target, v = this.inv[i], real = v.shelf.length + v.back.length + this.inHand(i);
       v.countedDay = d; er.done[i] = true;
       if (v.ledger !== real) {
-        var diff = v.ledger - real, before = v.ledger;
+        var diff = v.ledger - real, before = v.ledger, arr = this.orderDay();
+        var rb = arr != null ? this.recommend(i, arr, 'base') : 0;
         v.ledger = real;
+        var add = arr != null ? this.recommend(i, arr, 'base') - rb : 0;
+        // 발주서를 손으로 고쳐 뒀어도 찾은 만큼 더해 줌
+        var ov = arr != null && this.override[arr];
+        if (ov && ov[i] != null && add > 0) ov[i] = Math.min(99, ov[i] + add);
         if (diff > 0) {
           this.st().found++; this.st().foundUnits += diff;
+          var why = causeOf(v.why);
           s.bubble = { text: '장부 ' + before + ' · 실제 ' + real, until: this.w.t + 40, bad: true };
-          this.emit({ type: 'found', sku: i, big: true, before: before, real: real,
-            text: '실사: ' + P[i].name + ' 장부엔 ' + before + '개, 실제는 ' + real + '개. 장부를 고쳤어요. 이제 추천 발주가 맞게 나와요.' });
+          this.emit({ type: 'found', sku: i, big: true, before: before, real: real, why: why, add: add, arr: arr,
+            text: '실사: ' + P[i].name + ' 장부 ' + before + ' → 실제 ' + real + '. ' + WHY_TEXT[why] + (add > 0 ? ' 발주 +' + add + '개(' + (arr === d + 1 ? '내일 아침' : '모레 아침') + ' 들어와요).' : '') });
+        } else {
+          this.emit({ type: 'foundPlus', sku: i, before: before, real: real, text: '실사: ' + P[i].name + ' 장부보다 ' + (-diff) + '개 더 있었어요. 장부를 맞췄어요.' });
         }
       }
+      v.why = {};
       s.target = null; s.timer = 0;
     }
   };
@@ -959,13 +1150,34 @@ var SD = (function () {
     this.decideDiscount(ex.n > expect * 1.4);
   };
   SP.aiNight = function () {
-    // 3일에 한 번, 문 닫고 전 품목 실사
-    if ((this.w.day + 1) % 3 === 0) {
+    // 이틀에 한 번, 문 닫고 전 품목 실사(알바 1시간 연장 근무)
+    if ((this.w.day + 1) % 2 === 0) {
       var self = this;
-      P.forEach(function (p, i) { var v = self.inv[i]; v.ledger = v.shelf.length + v.back.length; });
+      P.forEach(function (p, i) { var v = self.inv[i]; v.ledger = v.shelf.length + v.back.length; v.why = {}; });
+      this.st().labor += C.WAGE;
     }
   };
+  // 장부가 어긋난 가장 큰 까닭
+  var WHY_TEXT = {
+    miss: '입고 때 덜 온 게 장부에 그대로 있었어요.',
+    scan: '지친 계산 직원이 안 찍고 내보낸 게 있었어요.',
+    shrink: '어느새 없어진 게 있었어요(분실).',
+    aisle: '통로에 쌓인 상자에서 없어진 게 있었어요.',
+    init: '전 점장 때부터 장부가 틀려 있었어요.',
+    none: '어디서 틀어졌는지는 몰라요.'
+  };
+  function causeOf(why) {
+    var best = 'none', bn = 0;
+    for (var k in why) if (why[k] > bn) { bn = why[k]; best = k; }
+    return best;
+  }
 
+  // 카테고리 매대 앞 가운데(실사 때 서는 곳)
+  function catSpot(cat) {
+    var list = BY_CAT[CAT_IDX[cat]], x = 0, y = 0;
+    list.forEach(function (p) { x += p.stand.x; y += p.stand.y; });
+    return { x: x / list.length, y: y / list.length };
+  }
   function eff(s) { return !s || s.energy >= C.E_SLOW ? 1 : C.E_FLOOR + (1 - C.E_FLOOR) * s.energy / C.E_SLOW; }
   function dist(a, b) { return Math.abs(a.x - b.x) + Math.abs(a.y - b.y); }
   function move(o, step) {
@@ -1035,6 +1247,6 @@ var SD = (function () {
   function won(n) { n = Math.round(n); return (n < 0 ? '-' : '') + Math.abs(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
 
   return { C: C, P: P, CATS: CATS, BY_CAT: BY_CAT, CAT_IDX: CAT_IDX, L: L, WEATHER: WEATHER, World: World, Store: Store,
-    rng: rng, hash: hash, josa: josa, route: route, wMult: wMult, fmtTime: fmtTime, won: won, shortName: shortName };
+    rng: rng, hash: hash, josa: josa, route: route, WHY_TEXT: WHY_TEXT, causeOf: causeOf, wMult: wMult, fmtTime: fmtTime, won: won, shortName: shortName };
 })();
 if (typeof module !== 'undefined') module.exports = SD;

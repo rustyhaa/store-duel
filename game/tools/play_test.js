@@ -54,7 +54,7 @@ const me = S.world.me;
 const ghost = SD.P.findIndex((p, i) => me.inv[i].ledger > 0 && me.shelfAlive(i) === 0);
 clickHit(h => h.slot === ghost);
 if (me.countingCats()[0] !== SD.P[ghost].category) throw new Error('실사 안 보냄');
-GAME.move(GAME.tx(SD.P[ghost].slot.x + 0.5), GAME.ty(SD.P[ghost].slot.y + 0.5));
+GAME.move(GAME.tx(SD.P[ghost].slot.x + SD.P[ghost].slot.w / 2), GAME.ty(SD.P[ghost].slot.y1) - 30);
 let shotFound = false;
 for (let k = 0; k < 400 && S.scene === 'play'; k++) {
   run(0.25);

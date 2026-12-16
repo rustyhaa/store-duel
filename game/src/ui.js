@@ -9,6 +9,7 @@ var GAME = (function () {
   var COL = {
     bg: '#F4F0E8', panel: '#FFFDF8', line: '#DDD6CC', ink: '#342E32', sub: '#7A747C', faint: '#B9B3B5',
     floorA: '#F8F4ED', floorB: '#F0EAE0', back: '#E7E0D5', wall: '#6F666E', shelf: '#E2DBD0', fixture: '#9A939B',
+    wallFace: '#D9D1C5', shelfTop: '#EFE9DF', shelfDark: '#C9C0B3', cold: '#E6ECEE', coldDark: '#C7D2D5', boxDark: '#BFAA8C',
     green: '#3E9E62', greenSoft: '#E2F1E7', orange: '#E8853D', orangeSoft: '#FBEADC',
     red: '#D9474F', redSoft: '#FBE2E3', yellow: '#F2C230', yellowSoft: '#FFF4D2', box: '#D8C7AE'
   };
@@ -27,12 +28,12 @@ var GAME = (function () {
   };
   var HINTS = [   // 첫날만 나오는 안내(문자중계 위 줄)
     { t: 420, text: '아침엔 어제 들어온 물건이 없어요. 알바는 진열 중. 매대가 빈 칸을 찾아보세요.' },
-    { t: 470, text: '빈 칸 아래 빨간 "장부 N"은 시스템이 아직 있다고 믿는 수량이에요. 빈 매대를 누르면 직원이 가서 세요.' },
-    { t: 530, text: '직원 머리 위 막대는 기력이에요. 일하면 줄고, 휴식 칸에 놓으면 다시 차요.' },
-    { t: 570, text: '오전 10시에 발주가 마감돼요. 추천 수량은 날씨를 몰라요. 발주서에서 내일 예보를 보고 고쳐요.' },
+    { t: 470, text: '빈 칸 위 빨간 "장부 N"은 시스템이 아직 있다고 믿는 수량이에요. 빈 매대를 누르면 직원이 가서 세요.' },
+    { t: 530, text: '직원 머리 위 막대는 기력이에요. 일하면 줄고, 휴식 칸에 놓으면 다시 차요. 지치면 실수가 나요.' },
+    { t: 570, text: '오전 10시에 발주가 마감돼요. 추천은 날씨를 몰라요. 발주서 위 줄엔 창고·냉장 자리가 나와요.' },
     { t: 660, text: '점심 피크가 와요. 줄이 6명이 되면 손님이 그냥 나가요. 계산대는 두 자리예요.' },
-    { t: 840, text: '점심이 지나 한가해요. 지친 직원은 잠깐 휴식 칸에 놓아도 돼요.' },
-    { t: 960, text: '내일 아침 입고 차가 오면 여기에 알림이 떠요. 검수를 안 보내면 안 온 물건 값도 그대로 내요.' }
+    { t: 840, text: '실사로 고친 장부는 다음 발주부터 반영돼요. 내일은 10시 발주 마감 전에 세 보세요. 모레가 아니라 내일 아침에 채워져요.' },
+    { t: 960, text: '냉장·냉동은 창고가 없어 매대가 끝이에요. 상온은 창고가 차면 통로에 상자가 쌓여요.' }
   ];
 
   var cv, ctx, dpr = 1, scale = 1, offX = 0, offY = 0, CW = 0, CH = 0;
@@ -149,13 +150,16 @@ var GAME = (function () {
       var item = { text: e.text, type: e.type, big: big, t: e.t, day: e.day, at: S.realT, ev: e };
       S.ticker.push(item);
       if (!S.tick || big || !S.tick.big || S.realT - S.tick.at > 3.5) S.tick = item;
-      if (e.type === 'found') popupAtSku(e.sku, '장부 ' + e.before + ' · 실제 ' + e.real, '실사로 찾았어요. 장부를 고쳤어요', 'red');
+      if (e.type === 'found') popupAtSku(e.sku, '장부 ' + e.before + ' · 실제 ' + e.real, (SD.WHY_TEXT[e.why] || '실사로 장부를 고쳤어요.') + (e.add > 0 ? ' 발주 +' + e.add + '개' : ''), 'red');
+      if (e.type === 'foundPlus') popupAtSku(e.sku, '장부보다 ' + (e.real - e.before) + '개 더 있어요', '실사로 장부를 맞췄어요. 덜 시켜도 돼요', 'green');
       if (e.type === 'caught') popupAt(OX + L.dock.x * T + 90, OY + L.dock.y * T - 70, P[e.sku].name + ' ' + e.ordered + '개 중 ' + e.got + '개', '검수로 잡았어요. 그만큼 돈을 안 내요', 'red');
+      if (e.type === 'over') popupAtSku(e.sku, '자리가 없어 ' + e.n + '개 버림', '냉장·냉동은 창고가 없어요. 매대 자리만큼만 시켜요', 'red');
+      if (e.type === 'aisle') popupAt(tx(L.aisleBox.x), ty(L.aisleBox.y) - 20, '통로에 상자가 쌓였어요', '창고가 꽉 찼어요. 손님이 길이 막혀 돌아가요', 'red');
     }
   }
   function popupAtSku(i, text, sub, kind) {
     var s = P[i].slot;
-    popupAt(OX + (s.x + s.w / 2) * T, OY + s.y * T + (s.vertical ? s.h * T / 2 : 0), text, sub, kind);
+    popupAt(OX + (s.x + s.w / 2) * T, OY + s.y1 * T - 30, text, sub, kind);
   }
   function popupAt(x, y, text, sub, kind) {
     S.popups.push({ x: x, y: y, text: text, sub: sub, kind: kind, at: S.realT, until: S.realT + 4.5 });
@@ -297,59 +301,282 @@ var GAME = (function () {
     }
   }
 
-  // ---------- 매장 ----------
+  // ---------- 매장(3/4 시점) ----------
+  // 가구마다 바닥 자리(x0~x1, y0~y1)가 있음. 앞면은 앞 모서리 y1에서 위로 세우고, 윗면은 그 위에.
+  // 가구·사람·상자를 앞 모서리 순(뒤→앞)으로 그려서 뒤에 있는 게 자연스럽게 가려지게 함.
   function tx(x) { return OX + x * T; }
   function ty(y) { return OY + y * T; }
+  // 상품 포장 색은 바탕색 안에서만(포인트 색은 상품에 안 씀)
+  var PK = { W: '#FFFDF8', L: '#E4DED4', M: '#C9C1B5', D: '#969198', N: '#58525C', B: '#D8C7AE', b: '#B59C7C', I: '#CFDCDF' };
+  var PCAP = { bottle: 10, can: 11, cup: 14, bag: 15, box: 16, carton: 11, bento: 24, tri: 15, roll: 14, bar: 12, cone: 12 };
+  var PKG = {};
+  ('B01 bento W b,B02 bento W B,B03 bento W M,B04 bento W N,B05 bento W D,R01 tri W,R02 tri L,R03 tri B,R04 roll N W,' +
+   'R05 tri B,R06 tri W,I01 cup W N,I02 cup W D,I03 cup L N,I05 box W M,I04 box W,C01 carton W D,C02 carton B W,' +
+   'C03 cup W L,C04 cup B N,C05 box B b,D01 bottle I W,D02 bottle I W,D03 bottle N W,D04 bottle W D,D05 can D W,' +
+   'D06 can B N,D07 bottle I D,L01 can L B,L02 box B N,L03 bottle I D,L04 bottle W L,L05 can W M,S01 bag L D,' +
+   'S02 bag B W,S03 box N B,S04 bag W M,S05 box B W,S06 bag b W,F01 bar W,F02 cone B,F03 box L,F04 cone I,' +
+   'H01 roll I D,H02 box W I,H03 roll W L,H04 box W D,H05 box N W,H06 box D W,X01 cup W B,X02 cup I W,X03 bag B W')
+    .split(',').forEach(function (s) { var a = s.split(' '); PKG[a[0]] = { k: a[1], c1: a[2], c2: a[3] || 'D' }; });
+  // 가구 모양: 단 높이 th, 위 띠 band, 아래 받침 base, 윗면 비율 top(깊이 대비)
+  var FX = {
+    cooler:  { th: 19, band: 9, base: 6, top: 0 },
+    open:    { th: 22, band: 12, base: 8, top: 0 },
+    gondola: { th: 20, band: 4, base: 8, top: 0.35 },
+    low:     { th: 20, band: 6, base: 8, top: 0.35 },
+    rack:    { th: 26, band: 4, base: 6, top: 0 }
+  };
+  function bx(x, y, w, h, fill, lw) {
+    lw = lw || 1.5; ctx.fillStyle = COL.ink; ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = fill; ctx.fillRect(x + lw, y + lw, w - 2 * lw, h - 2 * lw);
+  }
+  // 상품 한 개(앞에서 본 모양). (x, y) = 왼쪽 아래, w·h = 자리 크기
+  function pkg(kind, x, y, w, h, c1, c2) {
+    var cap = PCAP[kind] || w;
+    if (w > cap) { x += (w - cap) / 2; w = cap; }
+    c1 = PK[c1 || 'W']; c2 = PK[c2 || 'D'];
+    var K = COL.ink, ch;
+    if (kind === 'bottle') {
+      var bw = Math.max(4, w - 3), bxx = x + (w - bw) / 2;
+      bx(bxx, y - h + 5, bw, h - 5, c1, 1); bx(bxx + bw / 2 - 2, y - h + 1, 4, 5, c2, 1);
+      ctx.fillStyle = c2; ctx.fillRect(bxx + 1, y - h * 0.55, bw - 2, 3);
+    } else if (kind === 'can') {
+      ch = Math.min(h, 14); bx(x + 1, y - ch, w - 2, ch, c1, 1); ctx.fillStyle = c2; ctx.fillRect(x + 2, y - ch + 3, w - 4, 2);
+    } else if (kind === 'cup') {
+      ch = Math.min(h, 16); ctx.beginPath(); ctx.moveTo(x + 1, y - ch); ctx.lineTo(x + w - 1, y - ch); ctx.lineTo(x + w - 2.5, y); ctx.lineTo(x + 2.5, y); ctx.closePath();
+      ctx.fillStyle = c1; ctx.fill(); ctx.strokeStyle = K; ctx.lineWidth = 1; ctx.stroke(); ctx.fillStyle = c2; ctx.fillRect(x + 1, y - ch, w - 2, 3);
+    } else if (kind === 'bag') {
+      ch = Math.min(h, 17); rr(x + 0.5, y - ch, w - 1, ch, 3, c1, K, 1); ctx.fillStyle = c2; ctx.fillRect(x + 2, y - ch * 0.6, w - 4, 3);
+    } else if (kind === 'box') {
+      ch = Math.min(h, 16); bx(x + 0.5, y - ch, w - 1, ch, c1, 1); ctx.fillStyle = c2; ctx.fillRect(x + 2, y - ch + 3, w - 4, 3);
+    } else if (kind === 'carton') {
+      ch = Math.min(h, 17); bx(x + 1, y - ch + 3, w - 2, ch - 3, c1, 1);
+      ctx.beginPath(); ctx.moveTo(x + 1, y - ch + 3); ctx.lineTo(x + w / 2, y - ch); ctx.lineTo(x + w - 1, y - ch + 3); ctx.closePath();
+      ctx.fillStyle = c1; ctx.fill(); ctx.strokeStyle = K; ctx.lineWidth = 1; ctx.stroke();
+      ctx.fillStyle = c2; ctx.fillRect(x + 2, y - 6, w - 4, 2);
+    } else if (kind === 'bento') {
+      ch = Math.min(h, 11); bx(x + 0.5, y - ch, w - 1, ch, c1, 1); ctx.fillStyle = c2; ctx.fillRect(x + 2, y - ch + 2, w - 4, ch - 4);
+      ctx.fillStyle = PK.W; ctx.fillRect(x + 3, y - ch + 3, (w - 6) / 2, ch - 6);
+    } else if (kind === 'tri') {
+      ch = Math.min(h, 14); ctx.beginPath(); ctx.moveTo(x + w / 2, y - ch); ctx.lineTo(x + w - 0.5, y); ctx.lineTo(x + 0.5, y); ctx.closePath();
+      ctx.fillStyle = c1; ctx.fill(); ctx.strokeStyle = K; ctx.lineWidth = 1; ctx.stroke(); ctx.fillStyle = PK.N; ctx.fillRect(x + w / 2 - 2.5, y - 4, 5, 4);
+    } else {
+      ch = Math.min(h, 16); bx(x + 0.5, y - ch, w - 1, ch, c1, 1); ctx.fillStyle = c2; ctx.fillRect(x + 0.5, y - ch / 2 - 1, w - 1, 2);
+    }
+  }
+  function crate(x, y, w, h, fill) { bx(x, y, w, h, fill || COL.box, 1.5); ctx.fillStyle = 'rgba(52,46,50,0.22)'; ctx.fillRect(x + w / 2 - 3, y, 6, h); }
+
+  // 진열 가구 한 칸(카테고리)의 화면 자리
+  function fixGeom(cat) {
+    var sh = L.shelves[cat], kind = sh.kind === 'open' && sh.low ? 'low' : sh.kind;
+    var x = tx(sh.x0), w = (sh.x1 - sh.x0) * T, front = ty(sh.y1), depth = (sh.y1 - sh.y0) * T;
+    if (kind === 'chest') {
+      var faceH = 30, lidH = Math.round(depth * 0.75);
+      return { kind: kind, x: x, w: w, front: front, face: front - faceH, top: front - faceH - lidH, lidH: lidH };
+    }
+    var f = FX[kind], tiers = sh.tiers || 3, fh = f.band + tiers * f.th + f.base, topH = Math.round(depth * f.top);
+    return { kind: kind, f: f, tiers: tiers, x: x, w: w, front: front, face: front - fh, top: front - fh - topH, topH: topH };
+  }
+  function drawFixture(cat, ov) {
+    var g = fixGeom(cat), me = S.world.me, cc = me.countingCats(), prio = cc.indexOf(cat) >= 0, now = cc[0] === cat;
+    var cold = g.kind !== 'gondola';
+    if (g.kind === 'chest') drawChest(cat, g, ov);
+    else {
+      var f = g.f;
+      if (g.topH) rr(g.x, g.top, g.w, g.topH + 4, 3, COL.shelfTop, COL.ink, 2);
+      bx(g.x, g.face, g.w, g.front - g.face, cold ? COL.cold : COL.shelf, 2);
+      if (g.kind === 'cooler' || g.kind === 'open') { ctx.fillStyle = COL.fixture; ctx.fillRect(g.x + 2, g.face + 2, g.w - 4, 7); }
+      if (g.kind === 'open') { ctx.fillStyle = COL.panel; ctx.fillRect(g.x + 6, g.face + 9, g.w - 12, 2); }
+      for (var t = 0; t < g.tiers; t++) {
+        var yb = g.face + f.band + (t + 1) * f.th;
+        ctx.fillStyle = cold ? COL.coldDark : COL.shelfDark; ctx.fillRect(g.x + 2, yb - 2, g.w - 4, 3);
+      }
+      ctx.fillStyle = g.kind === 'open' || g.kind === 'low' ? COL.coldDark : COL.fixture;
+      ctx.fillRect(g.x + 2, g.front - f.base + 1, g.w - 4, f.base - 3);
+      BY_CAT[CAT_IDX[cat]].forEach(function (p) { drawSku(p, g, ov); });
+      if (g.kind === 'cooler') {   // 유리문
+        var doors = Math.max(2, Math.round((g.w / T) / 1.0)), dw = (g.w - 8) / doors, gy = g.face + 9, gh = g.front - g.face - 13;
+        for (var d = 0; d < doors; d++) {
+          var dx = g.x + 4 + d * dw;
+          ctx.fillStyle = 'rgba(220,232,234,0.28)'; ctx.fillRect(dx + 1, gy, dw - 2, gh);
+          ctx.strokeStyle = COL.ink; ctx.lineWidth = 1.5; ctx.strokeRect(dx + 1, gy, dw - 2, gh);
+          ctx.fillStyle = 'rgba(255,253,248,0.5)'; ctx.fillRect(dx + 4, gy + 4, 2, gh - 14);
+          ctx.fillStyle = COL.ink; ctx.fillRect(dx + (d % 2 ? 4 : dw - 6), gy + gh / 2 - 7, 2.5, 14);
+        }
+      }
+    }
+    if (prio) { ctx.setLineDash([6, 5]); rr(g.x - 4, g.top - 4, g.w + 8, g.front - g.top + 8, 7, null, COL.ink, 2); ctx.setLineDash([]); }
+    var nm = MOB ? catName(cat).split('·')[0] : catName(cat);
+    ov.push(function () { chip(nm + (prio ? (now ? ' · 실사 중' : ' · 실사 대기') : ''), g.x + 2, g.front + 3, COL.panel); });
+  }
+  // 앞으로 당겨 진열하니 자리의 60% 이상 있으면 앞에서 꽉 차 보임. 그보다 적으면 그만큼 빈 칸
+  function shown(pos, alive, cap) { return alive > 0 ? Math.min(pos, Math.max(1, Math.round(pos * Math.min(1, alive / (cap * 0.6))))) : 0; }
+  // SKU 한 줄 = 여러 단에 걸친 세로 띠. 보이는 포장 수 = 매대 수량에 비례(아래 단부터 채움)
+  function drawSku(p, g, ov) {
+    var me = S.world.me, v = me.inv[p.idx], s = p.slot, f = g.f, look = PKG[p.id] || { k: 'box', c1: 'W', c2: 'D' };
+    var x0 = tx(s.x) + 2, cw = s.w * T - 4;
+    var alive = me.alive(v.shelf), dead = v.shelf.length - alive;
+    var n = Math.max(1, Math.floor(cw / ((PCAP[look.k] || 12) + 2))), pos = n * g.tiers, uw = cw / n;
+    var vis = shown(pos, alive, p.cap);
+    var dv = dead > 0 ? Math.min(pos - vis, Math.max(1, Math.round(pos * dead / (p.cap * 0.6)))) : 0;
+    var k = 0;
+    for (var t = g.tiers - 1; t >= 0; t--) {
+      var yb = g.face + f.band + (t + 1) * f.th - 2, h = f.th - 4;
+      for (var c = 0; c < n; c++, k++) {
+        var cx = x0 + c * uw;
+        if (k < vis + dv) {
+          pkg(look.k, cx + 0.5, yb, uw - 1, h, look.c1, look.c2);
+          if (k >= vis) { ctx.fillStyle = 'rgba(217,71,79,0.75)'; ctx.fillRect(cx + 1, yb - h + 2, uw - 2, h - 2); }
+        } else { ctx.fillStyle = 'rgba(52,46,50,0.08)'; ctx.fillRect(cx + 1, yb - h + 3, uw - 2, h - 3); }
+      }
+    }
+    var top = g.face + f.band - 2, bot = g.front - f.base;
+    if (alive === 0) {
+      ctx.strokeStyle = COL.red; ctx.lineWidth = 2; ctx.strokeRect(x0 - 1, top, cw + 2, bot - top);
+      if (v.ledger > 0) ov.push(function () { ledgerTag(x0 + cw / 2, (top + bot) / 2, v.ledger); });
+    }
+    hit(tx(s.x), g.top, s.w * T, g.front - g.top + T * 0.4, function () { sendCount(p.category); }, { slot: p.idx });
+  }
+  // 냉동 평대: 유리 뚜껑으로 위에서 내려다봄
+  function drawChest(cat, g, ov) {
+    var me = S.world.me;
+    bx(g.x, g.face, g.w, g.front - g.face, COL.cold, 2);
+    ctx.fillStyle = COL.coldDark; ctx.fillRect(g.x + 8, g.face + 10, g.w - 16, 3);
+    bx(g.x, g.top, g.w, g.lidH + 2, COL.coldDark, 2);
+    BY_CAT[CAT_IDX[cat]].forEach(function (p, j) {
+      var v = me.inv[p.idx], s = p.slot, look = PKG[p.id] || { k: 'box', c1: 'W' };
+      var x0 = tx(s.x) + 4, cw = s.w * T - 8, y0 = g.top + 5, chh = g.lidH - 8;
+      ctx.fillStyle = COL.cold; ctx.fillRect(x0, y0, cw, chh);
+      var rows = 3, cols = Math.max(1, Math.floor(cw / 12)), pos = rows * cols, pw = cw / cols, ph = chh / rows;
+      var alive = me.alive(v.shelf), dead = v.shelf.length - alive;
+      var vis = shown(pos, alive, p.cap);
+      var dv = dead > 0 ? Math.min(pos - vis, Math.max(1, Math.round(pos * dead / (p.cap * 0.6)))) : 0;
+      for (var k = 0; k < pos; k++) {
+        var r = rows - 1 - Math.floor(k / cols), c = k % cols, px = x0 + c * pw + 1, py = y0 + r * ph + 1;
+        if (k < vis + dv) {
+          rr(px, py, pw - 2, ph - 2, look.k === 'cone' ? 4 : 2, k >= vis ? COL.red : PK[look.c1], COL.ink, 1);
+          if (look.k === 'bar' && k < vis) { ctx.fillStyle = PK.B; ctx.fillRect(px + pw - 6, py + ph / 2 - 2, 4, 3); }
+        } else { ctx.fillStyle = 'rgba(52,46,50,0.10)'; ctx.fillRect(px, py, pw - 2, ph - 2); }
+      }
+      if (j > 0) { ctx.fillStyle = COL.ink; ctx.fillRect(tx(s.x) - 1, g.top + 3, 2, g.lidH - 4); }
+      if (alive === 0) {
+        ctx.strokeStyle = COL.red; ctx.lineWidth = 2; ctx.strokeRect(x0 - 1, y0 - 1, cw + 2, chh + 2);
+        if (v.ledger > 0) ov.push(function () { ledgerTag(x0 + cw / 2, g.face + 15, v.ledger); });
+      }
+      hit(tx(s.x), g.top, s.w * T, g.front - g.top + T * 0.4, function () { sendCount(p.category); }, { slot: p.idx });
+    });
+    ctx.fillStyle = 'rgba(255,253,248,0.3)';
+    ctx.beginPath(); ctx.moveTo(g.x + 30, g.top + 3); ctx.lineTo(g.x + 54, g.top + 3); ctx.lineTo(g.x + 28, g.top + g.lidH - 2); ctx.lineTo(g.x + 10, g.top + g.lidH - 2); ctx.closePath(); ctx.fill();
+  }
+  function ledgerTag(cx, cy, n) {
+    var lab = '장부 ' + n, lw = tw(lab, 12 * FS, true) + 10 * FS;
+    rr(cx - lw / 2, cy - 9 * FS, lw, 18 * FS, 4 * FS, COL.panel, COL.red, 1.5 * FS);
+    txt(lab, cx, cy + 4 * FS, 12 * FS, true, COL.red, 'center');
+  }
+
+  // 상온 창고: 앵글 선반(3단) 위 상자. 자리(상자 수)가 정해져 있어 넘치면 통로에 쌓임
+  function drawRack(ov) {
+    var me = S.world.me, r = L.rack, f = FX.rack, x = tx(r.x0), w = (r.x1 - r.x0) * T, front = ty(r.y1);
+    var fh = f.band + 3 * f.th + f.base, face = front - fh;
+    bx(x, face, w, fh, COL.shelf, 2);
+    var room = me.room(), crates = me.crates(), per = Math.ceil(room / 3), cw = (w - 12) / per, k = 0;
+    for (var t = 2; t >= 0; t--) {
+      var yb = face + f.band + (t + 1) * f.th;
+      ctx.fillStyle = COL.shelfDark; ctx.fillRect(x + 2, yb - 2, w - 4, 3);
+      for (var c = 0; c < per; c++, k++) {
+        var cx = x + 6 + c * cw;
+        if (k >= room) continue;
+        if (k < crates) crate(cx + 1, yb - 2 - (f.th - 6), cw - 3, f.th - 6);
+        else { ctx.fillStyle = 'rgba(52,46,50,0.08)'; ctx.fillRect(cx + 1, yb - 2 - (f.th - 6), cw - 3, f.th - 6); }
+      }
+    }
+    ctx.fillStyle = COL.fixture; ctx.fillRect(x + 2, front - f.base + 1, w - 4, f.base - 3);
+    var full = crates >= room;
+    ov.push(function () { chip('상온 창고 ' + Math.min(crates, room) + '/' + room + '상자', x + 2, front + 3, full ? COL.redSoft : COL.panel, full ? COL.red : COL.ink); });
+  }
+  function drawPallet(ov) {
+    var me = S.world.me, pl = L.pallet, x = tx(pl.x0), w = (pl.x1 - pl.x0) * T, front = ty(pl.y1), topH = Math.round((pl.y1 - pl.y0) * T * 0.5);
+    bx(x, front - 8, w, 8, COL.boxDark, 1.5);
+    rr(x, front - 8 - topH, w, topH + 2, 2, COL.box, COL.ink, 1.5);
+    var left = me.deliv.filter(function (l) { return !l.checked; }).length;
+    if (!left) return;
+    var n = Math.min(6, Math.ceil(left / 4)), cw = (w - 8) / 3;
+    for (var k = 0; k < n; k++) {
+      var c = k % 3, lv = Math.floor(k / 3);
+      crate(x + 4 + c * cw, front - 8 - topH / 2 - 18 - lv * 18, cw - 2, 18);
+    }
+    ov.push(function () { chip('검수 전 ' + left + '줄', x, front + 3, COL.panel); });
+  }
+  function drawBench() {
+    var b = L.bench, x = tx(b.x0), w = (b.x1 - b.x0) * T, front = ty(b.y1);
+    bx(x, front - 10, w, 10, COL.fixture, 1.5);
+    rr(x, front - 10 - 11, w, 13, 3, COL.shelf, COL.ink, 1.5);
+  }
+  function drawAisleBoxes(ov) {
+    var n = S.world.me.aisle(); if (!n) return;
+    var x = tx(L.aisleBox.x) - 30, yb = ty(L.aisleBox.y + 0.3), m = Math.min(6, n);
+    for (var k = 0; k < m; k++) crate(x + (k % 2) * 30, yb - 20 - Math.floor(k / 2) * 18, 28, 20);
+    ov.push(function () { chip('통로에 쌓인 상자 ' + n, x - 4, yb + 4, COL.redSoft, COL.red); });
+  }
+  function drawCounter(ov) {
+    var me = S.world.me, c = L.counter, x = tx(c.x0), w = (c.x1 - c.x0) * T, front = ty(c.y1), topH = Math.round((c.y1 - c.y0) * T * 0.55);
+    bx(x, front - 28, w, 28, COL.fixture, 2);
+    rr(x, front - 28 - topH, w, topH + 3, 3, COL.shelfTop, COL.ink, 2);
+    L.registers.forEach(function (R, r) {
+      var rx = tx(R.x);
+      bx(rx - 13, front - 28 - topH - 12, 26, 16, COL.panel, 1.5);
+      ctx.fillStyle = COL.fixture; ctx.fillRect(rx - 9, front - 28 - topH - 9, 18, 8);
+      var manned = me.staff.some(function (s) { return s.task === 'counter' && s.reg === r && s.state === 'work'; });
+      if (!manned) ov.push(function () { txt('빈 계산대', rx, front + 16 + (FS - 1) * 8, 12 * FS, false, COL.sub, 'center'); });
+    });
+  }
+  function drawKiosk() {
+    var x = tx(L.kiosk.x), front = ty(L.kiosk.y - 0.35);
+    bx(x - 14, front - 44, 28, 44, COL.panel, 2);
+    ctx.fillStyle = COL.green; ctx.fillRect(x - 9, front - 38, 18, 13);
+  }
   function drawStore() {
-    var w = S.world, me = w.me;
-    // 바깥 벽
+    var w = S.world, me = w.me, ov = [];
+    // 바깥 벽·바닥
     ctx.fillStyle = COL.wall; ctx.fillRect(OX - 6, OY - 14, SW + 12, SH + 20);
-    // 바닥 체크
     for (var j = 0; j < L.H; j++) for (var i = 0; i < L.W; i++) {
       ctx.fillStyle = (i + j) % 2 ? COL.floorB : COL.floorA;
       ctx.fillRect(tx(i), ty(j), T, T);
     }
-    // 창고(왼쪽 위)
-    ctx.fillStyle = COL.back; ctx.fillRect(tx(0), ty(0), 6 * T, 8 * T);
+    // 뒷벽 면
+    ctx.fillStyle = COL.wallFace; ctx.fillRect(OX, OY - 14, SW, 0.6 * T + 14);
+    // 창고 바닥과 벽(오른쪽 벽에 문)
+    var rm = L.room;
+    ctx.fillStyle = COL.back; ctx.fillRect(tx(0), ty(0), (rm.x1) * T, ty(5.8) - ty(0));
+    ctx.fillStyle = COL.wallFace; ctx.fillRect(tx(0), OY - 14, rm.x1 * T, 14);
     ctx.fillStyle = COL.wall;
-    ctx.fillRect(tx(6) - 3, ty(0), 6, ty(5.15) - ty(0));
-    ctx.fillRect(tx(6) - 3, ty(6.45), 6, ty(8) - ty(6.45));
-    ctx.fillRect(tx(0), ty(8) - 3, 6 * T + 3, 6);
-    chip('창고', tx(0.25), ty(0.25), COL.panel);
-    drawBackStock();
-    // 휴게 의자(휴식 칸 직원이 앉는 곳)
-    rr(tx(2.3), ty(7.25), 2.3 * T, 0.32 * T, 4, COL.fixture, COL.ink, 1.5);
-    // 입고 문(왼쪽 벽)
-    ctx.fillStyle = COL.panel; ctx.fillRect(OX - 6, ty(5.25), 6, T * 1.1);
-    // 출입문(아래)
-    ctx.fillStyle = '#CFE3E6'; ctx.fillRect(tx(11), ty(12) - 2, 2 * T, 8);
-    ctx.fillStyle = COL.line; ctx.fillRect(tx(11.2), ty(11.25), 1.6 * T, 0.6 * T);
-    // 계산대
-    rr(tx(1.4), ty(9.05), 4.8 * T, 0.55 * T, 4, COL.fixture, COL.ink, 2);
-    L.registers.forEach(function (R, r) {
-      rr(tx(R.x) - 14, ty(9.05) - 10, 28, 20, 3, COL.panel, COL.ink, 2);
-      var manned = me.staff.some(function (s) { return s.task === 'counter' && s.reg === r && s.state === 'work'; });
-      if (!manned) txt('빈 계산대', tx(R.x), ty(9.85) + (FS - 1) * 8, 12 * FS, false, COL.sub, 'center');
-    });
-    if (me.kiosk) {
-      rr(tx(L.kiosk.x) - 16, ty(9.0), 32, 0.62 * T, 4, COL.panel, COL.ink, 2);
-      ctx.fillStyle = COL.green; ctx.fillRect(tx(L.kiosk.x) - 9, ty(9.0) + 6, 18, 12);
-      txt('키오스크', tx(L.kiosk.x), ty(9.0) - 4, 12 * FS, false, COL.sub, 'center');
-    }
+    ctx.fillRect(tx(4.4), OY - 14, 0.4 * T, ty(4.2) - OY + 14);
+    ctx.fillRect(tx(4.4), ty(5.4) - 10, 0.4 * T, ty(6.3) - ty(5.4) + 10);
+    ctx.fillRect(tx(0), ty(5.8) - 10, 4.8 * T, ty(6.3) - ty(5.8) + 10);
+    // 출입문(아래 벽 유리)과 발판
+    ctx.fillStyle = '#CFE3E6'; ctx.fillRect(tx(11.8), ty(12) - 2, 1.6 * T, 8);
+    ctx.fillStyle = COL.line; ctx.fillRect(tx(11.9), ty(11.2), 1.4 * T, 0.6 * T);
     // 줄 서는 자리
     ctx.strokeStyle = COL.faint; ctx.setLineDash([4, 6]); ctx.lineWidth = 2;
     ctx.beginPath(); ctx.moveTo(tx(L.queue.x) - 10, ty(L.queue.y) + 6); ctx.lineTo(tx(L.queue.x + 5 * L.queue.dx) + 14, ty(L.queue.y) + 6); ctx.stroke();
     ctx.setLineDash([]);
+    // 뒤→앞 순서로 그릴 것들
+    var items = [];
+    Object.keys(L.shelves).forEach(function (cat) { items.push({ y: L.shelves[cat].y1, fn: function () { drawFixture(cat, ov); } }); });
+    items.push({ y: L.rack.y1, fn: function () { drawRack(ov); } });
+    items.push({ y: L.pallet.y1, fn: function () { drawPallet(ov); } });
+    items.push({ y: L.bench.y1, fn: drawBench });
+    items.push({ y: L.aisleBox.y + 0.3, fn: function () { drawAisleBoxes(ov); } });
+    items.push({ y: L.counter.y1, fn: function () { drawCounter(ov); } });
+    if (me.kiosk) items.push({ y: L.kiosk.y - 0.35, fn: drawKiosk });
+    me.customers.forEach(function (c) { items.push({ y: c.y, fn: function () { drawPerson(c, 'cust' + (c.id % 4), false); } }); });
+    me.staff.forEach(function (s) { items.push({ y: s.y, fn: function () { drawPerson(s, staffKind(s), true); } }); });
+    items.sort(function (a, b) { return a.y - b.y; });
+    items.forEach(function (it) { it.fn(); });
+    // 위에 얹는 이름표·숫자
+    ov.forEach(function (fn) { fn(); });
     var ql = me.queue.length;
     chip('줄 ' + ql + '명', tx(L.queue.x + 5.6 * L.queue.dx), ty(L.queue.y) - 14, ql >= 4 ? COL.redSoft : COL.panel, ql >= 4 ? COL.red : COL.ink);
-    // 폐기통
-    rr(tx(L.bin.x) - 12, ty(L.bin.y) - 12, 24, 24, 4, COL.fixture, COL.ink, 2);
-    // 진열대
-    Object.keys(L.shelves).forEach(function (cat) { drawShelf(cat); });
-    // 입고 팔레트
-    drawDock();
-    // 사람
-    drawPeople();
+    if (me.kiosk) txt('키오스크', tx(L.kiosk.x), ty(L.kiosk.y - 0.35) - 50, 12 * FS, false, COL.sub, 'center');
     // 말풍선·팝업·툴팁
     drawBubbles();
     drawPopups();
@@ -358,11 +585,11 @@ var GAME = (function () {
     if (!MOB && S.banner && S.realT < S.banner.until) {
       var a = Math.min(1, (S.banner.until - S.realT) / 0.4);
       ctx.globalAlpha = a;
-      var bw = 340, bx = OX + SW / 2 - bw / 2, by = OY + SH / 2 - 60;
-      card(bx, by, bw, 110);
-      draw(SPR.weather(S.banner.kind, 3), bx + 20, by + 31);
-      txt(S.banner.text, bx + 90, by + 52, 28, true);
-      txt('날씨 ' + S.banner.sub, bx + 90, by + 82, 17, false, COL.sub);
+      var bw = 340, bxx = OX + SW / 2 - bw / 2, by = OY + SH / 2 - 60;
+      card(bxx, by, bw, 110);
+      draw(SPR.weather(S.banner.kind, 3), bxx + 20, by + 31);
+      txt(S.banner.text, bxx + 90, by + 52, 28, true);
+      txt('날씨 ' + S.banner.sub, bxx + 90, by + 82, 17, false, COL.sub);
       ctx.globalAlpha = 1;
     }
   }
@@ -372,78 +599,7 @@ var GAME = (function () {
     txt(s, x + 8 * f, y + 16 * f, 13 * f, true, color || COL.ink);
     return wd;
   }
-  function drawBackStock() {
-    var me = S.world.me, tot = 0;
-    me.inv.forEach(function (v) { tot += v.back.length; });
-    var crates = Math.min(28, Math.ceil(tot / 12));
-    for (var k = 0; k < crates; k++) {
-      var cx = tx(0.5) + (k % 7) * 36, cy = ty(1.2) + Math.floor(k / 7) * 30;
-      rr(cx, cy, 30, 24, 3, COL.box, COL.ink, 1.5);
-      ctx.fillStyle = 'rgba(52,46,50,0.25)'; ctx.fillRect(cx + 12, cy, 6, 24);
-    }
-    txt('창고 상자 ' + crates + '개', tx(0.3), ty(4.8), 12 * FS, false, COL.sub);
-  }
-  function drawDock() {
-    var me = S.world.me, left = me.deliv.filter(function (l) { return !l.checked; }).length;
-    if (!left) return;
-    var x = tx(0.25), y = ty(6.35);
-    for (var k = 0; k < Math.min(6, Math.ceil(left / 4)); k++) rr(x + (k % 3) * 26, y + Math.floor(k / 3) * 20, 22, 18, 3, COL.box, COL.ink, 1.5);
-    chip('검수 전 ' + left + '줄', tx(0.25), ty(7.25) - (FS - 1) * 14, COL.panel);
-  }
   function catName(id) { return CATS[CAT_IDX[id]].name; }
-  function drawShelf(cat) {
-    var sh = L.shelves[cat], me = S.world.me;
-    var cc = me.countingCats(), prio = cc.indexOf(cat) >= 0, now = cc[0] === cat;
-    var x, y, wd, ht;
-    if (sh.kind === 'wall') { x = tx(sh.x0) + 4; y = ty(sh.y0); wd = T - 8; ht = (sh.y1 - sh.y0 + 1) * T; }
-    else { x = tx(sh.x0); y = ty(sh.y) + 4; wd = (sh.x1 - sh.x0 + 1) * T; ht = T - 8; }
-    var cool = sh.kind === 'cooler' || sh.kind === 'freezer' || sh.kind === 'wall';
-    rr(x, y, wd, ht, 5, cool ? '#E9EEF0' : COL.shelf, COL.ink, 2);
-    if (cool && sh.kind !== 'wall') { ctx.fillStyle = COL.fixture; ctx.fillRect(x + 2, y + 2, wd - 4, 6); }
-    BY_CAT[CAT_IDX[cat]].forEach(function (p) { drawSlot(p); });
-    if (prio) rr(x - 4, y - 4, wd + 8, ht + 8, 7, null, COL.ink, 2), ctx.setLineDash([]);
-    // 이름표
-    var label = (MOB ? catName(cat).split('·')[0] : catName(cat)) + (prio ? (now ? ' · 실사 중' : ' · 실사 대기') : '');
-    if (sh.kind === 'wall') chip(label, x - tw(label, 13 * FS, true) - 22, y - 24 * FS, COL.panel);
-    else if (sh.down) chip(label, x + 2, y + ht + 4, COL.panel);
-    else if (sh.y === 0) chip(label, x + 2, y + ht + 3, COL.panel);
-    else chip(label, x + 2, y - 26 * FS, COL.panel);
-  }
-  function drawSlot(p) {
-    var me = S.world.me, v = me.inv[p.idx], d = S.world.day, s = p.slot;
-    var x = tx(s.x) + 3, y = ty(s.y) + (s.vertical ? 3 : 10), wd = s.w * T - 6, ht = s.vertical ? s.h * T - 6 : T - 22;
-    if (L.shelves[p.category].kind === 'cooler' || L.shelves[p.category].kind === 'freezer') { y = ty(s.y) + 13; ht = T - 22; }
-    var alive = 0, dead = 0;
-    v.shelf.forEach(function (e) { if (e >= d) alive++; else dead++; });
-    // 칸 하나 = 상품 몇 개(최대 10칸). 꽉 참·반쯤·빈 칸, 지난 상품은 빨강
-    var cells = Math.min(p.cap, 10), u = p.cap / cells;
-    var rows = s.vertical ? Math.ceil(cells / 2) : 2, cols = s.vertical ? 2 : Math.ceil(cells / 2);
-    var cw = Math.min((wd - 2) / cols, 14), ch = Math.min((ht - 2) / rows, 12);
-    var gx = x + (wd - cw * cols) / 2, gy = y + (ht - ch * rows) / 2;
-    var fa = alive / u, fd = dead / u;
-    for (var k = 0; k < cells; k++) {
-      var cx = gx + (s.vertical ? k % 2 : Math.floor(k / 2)) * cw, cy = gy + (s.vertical ? Math.floor(k / 2) : k % 2) * ch;
-      var bw = cw - 2, bh = ch - 2;
-      ctx.fillStyle = 'rgba(52,46,50,0.10)'; ctx.fillRect(cx + 1, cy + 1, bw, bh);
-      var fill = Math.max(0, Math.min(1, fa - k)), red = Math.max(0, Math.min(1, fa + fd - k)) - fill;
-      if (fill > 0) { ctx.fillStyle = COL.panel; ctx.fillRect(cx + 1, cy + 1 + bh * (1 - fill), bw, bh * fill); ctx.fillStyle = 'rgba(52,46,50,0.55)'; ctx.fillRect(cx + 1, cy + bh, bw, 1); }
-      if (red > 0) { ctx.fillStyle = COL.red; ctx.fillRect(cx + 1, cy + 1 + bh * (1 - fill - red), bw, bh * red); }
-    }
-    if (alive === 0) {
-      ctx.strokeStyle = COL.red; ctx.lineWidth = 2; ctx.strokeRect(tx(s.x) + 2, ty(s.y) + (s.vertical ? 2 : 6), s.w * T - 4, s.vertical ? s.h * T - 4 : T - 14);
-      if (v.ledger > 0) {
-        var lab = '장부 ' + v.ledger;
-        var lx = tx(s.x + s.w / 2), ly = s.vertical ? ty(s.y + s.h / 2) + 5 : ty(s.y) + T / 2 + 5;
-        var lw = tw(lab, 12 * FS, true) + 8 * FS;
-        if (s.vertical) lx = tx(s.x) - lw / 2 - 4;
-        rr(lx - lw / 2, ly - 13 * FS, lw, 18 * FS, 4, COL.panel, COL.red, 1.5 * FS);
-        txt(lab, lx, ly + 1 + (FS - 1) * 4, 12 * FS, true, COL.red, 'center');
-      }
-    }
-    // 마우스: 매대 누르면 그 줄부터 실사
-    var hx = tx(s.x), hy = ty(s.y), hw = s.w * T, hh = s.vertical ? s.h * T : T;
-    hit(hx, hy, hw, hh, function () { sendCount(p.category); }, { slot: p.idx });
-  }
   // 매대를 누르면 직원 한 명이 가서 그 줄을 셈(이미 세는 중이면 다음 차례로)
   function sendCount(cat) {
     var me = S.world.me;
@@ -464,49 +620,47 @@ var GAME = (function () {
     var pt = MOB ? S.lastTap : S.mouse;
     if (!pt || (MOB && S.realT - S.touchAt > 2.5)) return;
     var i = slotUnderMouse(pt); if (i == null) return;
-    var mp = mpos(pt), f = MOB ? 2.6 : 1;
+    var mp = mpos(pt), f = MOB ? 2.1 : 1;
     var p = P[i], me = S.world.me, v = me.inv[i], d = S.world.day;
-    var alive = me.alive(v.shelf), dead = v.shelf.length - alive;
-    var lines = [['장부(시스템)', v.ledger + '개'], ['매대에 보이는 것', alive + '개'], ['오늘 판매', (me.sales[i][d] || 0) + '개']];
+    var alive = me.alive(v.shelf), dead = v.shelf.length - alive, amb = p.zone === 'amb';
+    var lines = [['매대', alive + ' / ' + p.cap + '개'], ['장부(시스템)', v.ledger + '개']];
+    if (amb) lines.push(['창고', v.back.length + '개']);
+    lines.push(['오늘 판매', (me.sales[i][d] || 0) + '개']);
     if (dead) lines.push(['유통기한 지남', dead + '개']);
-    var wd = 250 * f, ht = (50 + lines.length * 22 + 26) * f;
-    var x = Math.max(OX + 4, Math.min(mp.x + 16, OX + SW - wd - 4)), y = Math.max(OY + 4, Math.min(mp.y + 16, OY + SH - ht - 4));
-    if (MOB && mp.y + 16 + ht > OY + SH) y = Math.max(OY + 4, mp.y - ht - 30);
+    var note = amb ? '매대가 차면 남는 건 창고로 가요' : '창고가 없어요. 자리가 넘치면 버려요';
+    var wd = 270 * f, ht = (72 + lines.length * 22 + 44) * f;
+    var x = Math.max(OX + 4, Math.min(mp.x + 16, OX + SW - wd - 4)), y = Math.max(OY - 10, Math.min(mp.y + 16, OY + SH - ht - 4));
+    if (MOB && mp.y + 16 + ht > OY + SH) y = Math.max(OY - 10, mp.y - ht - 30);
     card(x, y, wd, ht);
     txt(p.name, x + 14 * f, y + 28 * f, 16 * f, true);
+    txt('앞줄 ' + p.face + '칸 × 깊이 ' + p.depth + ' = ' + p.cap + '개 자리', x + 14 * f, y + 48 * f, 12 * f, false, COL.sub);
     lines.forEach(function (l, k) {
-      var red = (k === 1 && alive === 0) || (k === 3);
-      txt(l[0], x + 14 * f, y + (54 + k * 22) * f, 14 * f, false, COL.sub);
-      txt(l[1], x + wd - 14 * f, y + (54 + k * 22) * f, 14 * f, true, red ? COL.red : COL.ink, 'right');
+      var red = (l[0] === '매대' && alive === 0) || l[0] === '유통기한 지남';
+      txt(l[0], x + 14 * f, y + (76 + k * 22) * f, 14 * f, false, COL.sub);
+      txt(l[1], x + wd - 14 * f, y + (76 + k * 22) * f, 14 * f, true, red ? COL.red : COL.ink, 'right');
     });
+    txt(note, x + 14 * f, y + ht - 32 * f, 12 * f, false, COL.sub);
     txt((MOB ? '눌렀어요. 직원이 가서 이 줄을 세요' : '누르면 직원이 가서 이 줄을 세요'), x + 14 * f, y + ht - 12 * f, 12 * f, false, COL.sub);
   }
 
   // ---------- 사람 ----------
   function staffKind(s) { return s.kind === 'manager' ? 'mgr' : s.kind === 'alba' ? 'alba' : 'temp'; }
-  function drawPeople() {
-    var w = S.world, me = w.me, list = [];
-    me.customers.forEach(function (c) { list.push({ o: c, kind: 'cust' + (c.id % 4), cust: true }); });
-    me.staff.forEach(function (s) { list.push({ o: s, kind: staffKind(s), staff: true }); });
-    list.sort(function (a, b) { return a.o.y - b.o.y; });
-    list.forEach(function (e) {
-      var o = e.o, px = tx(o.x), py = ty(o.y);
-      if (e.staff && S.drag && S.drag.moved && S.drag.s === o) ctx.globalAlpha = 0.35;
-      var moving = o.path && o.path.length > 0;
-      var legs = moving ? (Math.floor(S.realT * 7 + o.id) % 2 ? 1 : 2) : 0;
-      var bob = !moving && e.staff && o.state === 'work' && Math.floor(S.realT * 3 + o.id) % 2 === 0;
-      ctx.fillStyle = 'rgba(52,46,50,0.18)';
-      ctx.beginPath(); ctx.ellipse(px, py + 2, 16, 5, 0, 0, Math.PI * 2); ctx.fill();
-      var img = SPR.char(e.kind, legs, bob ? 1 : 0, 3);
-      draw(img, px - 24, py - 56);
-      if (e.staff) {
-        if (o.carry && o.carry.length) { rr(px + 6, py - 26, 20, 16, 2, COL.box, COL.ink, 1.5); }
-        energyBar(o, px - 14, py - 64, 28, MOB ? 6 : 4);
-        if (S.sel === o) { ctx.strokeStyle = COL.green; ctx.lineWidth = 3; ctx.beginPath(); ctx.ellipse(px, py + 2, 22, 8, 0, 0, Math.PI * 2); ctx.stroke(); }
-        if (MOB) hit(px - 36, py - 72, 72, 84, null, { staff: o }); else hit(px - 22, py - 56, 44, 58, null, { staff: o });
-      }
-      ctx.globalAlpha = 1;
-    });
+  function drawPerson(o, kind, staff) {
+    var px = tx(o.x), py = ty(o.y);
+    if (staff && S.drag && S.drag.moved && S.drag.s === o) ctx.globalAlpha = 0.35;
+    var moving = o.path && o.path.length > 0;
+    var legs = moving ? (Math.floor(S.realT * 7 + o.id) % 2 ? 1 : 2) : 0;
+    var bob = !moving && staff && o.state === 'work' && Math.floor(S.realT * 3 + o.id) % 2 === 0;
+    ctx.fillStyle = 'rgba(52,46,50,0.18)';
+    ctx.beginPath(); ctx.ellipse(px, py + 2, 16, 5, 0, 0, Math.PI * 2); ctx.fill();
+    draw(SPR.char(kind, legs, bob ? 1 : 0, 3), px - 24, py - 56);
+    if (staff) {
+      if (o.carry && o.carry.length) crate(px + 6, py - 28, 20, 16);
+      energyBar(o, px - 14, py - 64, 28, MOB ? 6 : 4);
+      if (S.sel === o) { ctx.strokeStyle = COL.green; ctx.lineWidth = 3; ctx.beginPath(); ctx.ellipse(px, py + 2, 22, 8, 0, 0, Math.PI * 2); ctx.stroke(); }
+      if (MOB) hit(px - 36, py - 72, 72, 84, null, { staff: o }); else hit(px - 22, py - 56, 44, 58, null, { staff: o });
+    }
+    ctx.globalAlpha = 1;
   }
   // 기력 막대: 평소엔 회색, 지치면 빨강. 숫자는 안 보여 줌
   function energyBar(s, x, y, wd, h) {
@@ -534,8 +688,9 @@ var GAME = (function () {
       var f = MOB ? 1.6 : 1;
       var wd = Math.max(tw(p.text, 24 * f, true), tw(p.sub, 14 * f, false)) + 36 * f, ht = 74 * f;
       var x = Math.max(OX + 4, Math.min(OX + SW - wd - 4, p.x - wd / 2)), y = Math.max(OY + 4, p.y - ht - 18 - 10 * rise);
-      rr(x, y, wd, ht, 10 * f, COL.panel, COL.red, 3 * f);
-      txt(p.text, x + wd / 2, y + 34 * f, 24 * f, true, COL.red, 'center');
+      var pc = p.kind === 'green' ? COL.green : COL.red;
+      rr(x, y, wd, ht, 10 * f, COL.panel, pc, 3 * f);
+      txt(p.text, x + wd / 2, y + 34 * f, 24 * f, true, pc, 'center');
       txt(p.sub, x + wd / 2, y + 58 * f, 14 * f, false, COL.sub, 'center');
       ctx.globalAlpha = 1;
     });
@@ -667,10 +822,11 @@ var GAME = (function () {
     txt('예보 ' + WNAME[fw], x + wd - 58, y + 35, 14, false, COL.sub, 'right');
     var edited = me.override[arr] ? Object.keys(me.override[arr]).length : 0;
     txt('추천대로 ' + (P.length - edited) + '품목 · 내가 고친 ' + edited + '품목', x + 20, y + 60, 13, false, COL.sub);
-    var rows = weatherRows(arr, 2);
-    if (!rows.length) txt('예보로 크게 달라질 품목은 없어요.', x + 20, y + 96, 14, false, COL.ink);
+    outlookLine(me.outlook(arr), x + 20, y + 84, 13, true);
+    var rows = weatherRows(arr, 1);
+    if (!rows.length) txt('예보로 크게 달라질 품목은 없어요.', x + 20, y + 122, 14, false, COL.ink);
     rows.forEach(function (o, k) {
-      var ry = y + 74 + k * 40;
+      var ry = y + 98 + k * 40;
       rr(x + 16, ry, wd - 32, 34, 8, COL.panel, COL.line, 1.5);
       txt(P[o.i].name, x + 28, ry + 22, 14, true);
       txt((o.m >= 1 ? '예보 ×' : '예보 ×') + (Math.round(o.m * 10) / 10), x + 200, ry + 22, 12, false, COL.sub);
@@ -678,6 +834,22 @@ var GAME = (function () {
       txt(o.q + '개', x + wd - 28, ry + 22, 16, true, o.edited ? COL.green : COL.ink, 'right');
     });
     button('발주서 열기', x + 16, y + h - 50, wd - 32, 38, openOrder, { fill: COL.green, color: '#FFFDF8' });
+  }
+  // 자리 전망 한 줄: 상온 창고 n/14상자 · 냉장 남는 자리 n · 냉동 n. 넘치면 빨강
+  function outlookParts(o, short) {
+    return [
+      { t: (short ? '창고 ' : '상온 창고 ') + o.amb + '/' + o.room + '상자', bad: o.amb > o.room },
+      { t: o.cold.over ? '냉장 ' + o.cold.over + '개 넘침' : (short ? '냉장 자리 ' : '냉장 남는 자리 ') + o.cold.left, bad: o.cold.over > 0 },
+      { t: o.frozen.over ? '냉동 ' + o.frozen.over + '개 넘침' : (short ? '냉동 자리 ' : '냉동 남는 자리 ') + o.frozen.left, bad: o.frozen.over > 0 }
+    ];
+  }
+  function outlookLine(o, x, y, size, short) {
+    var cx = x;
+    if (!short) { txt('들어온 날 아침', cx, y, size, false, COL.sub); cx += tw('들어온 날 아침', size, false) + 8; }
+    outlookParts(o, short).forEach(function (pt, k) {
+      if (k) { txt('·', cx, y, size, false, COL.sub); cx += tw('·', size, false) + 6; }
+      txt(pt.t, cx, y, size, true, pt.bad ? COL.red : COL.ink); cx += tw(pt.t, size, true) + 6;
+    });
   }
   function openOrder() {
     var arr = S.world.me.orderDay();
@@ -688,15 +860,16 @@ var GAME = (function () {
   }
 
   // ---------- 투자 ----------
+  var INVEST = [
+    { key: 'kiosk', name: '키오스크', desc: '계산대 한 자리 더 · 분실 조금 늘어남', fee: C.KIOSK_FEE },
+    { key: 'rack', name: '창고 선반 한 단', desc: '상온 창고 자리 +' + C.RACK_ADD + '상자 · 통로에 덜 쌓여요', fee: C.RACK_FEE }
+  ];
   function drawInvest() {
     var me = S.world.me, x = RX, y = 652, wd = RW, h = 200;
     card(x, y, wd, h);
     txt('투자', x + 20, y + 34, 19, true);
     txt('하루 사용료 · 언제든 들이고 뺄 수 있어요', x + 70, y + 33, 12, false, COL.sub);
-    var items = [
-      { key: 'kiosk', name: '키오스크', desc: '계산대 한 자리 더 · 분실 조금 늘어남', fee: C.KIOSK_FEE },
-      { key: 'cctv', name: 'CCTV', desc: '내일부터 분실이 줄어요', fee: C.CCTV_FEE }
-    ];
+    var items = INVEST;
     items.forEach(function (it, k) {
       var ry = y + 52 + k * 70, on = me[it.key];
       rr(x + 16, ry, wd - 32, 60, 9, on ? COL.greenSoft : COL.panel, on ? COL.green : COL.line, 2);
@@ -712,9 +885,10 @@ var GAME = (function () {
     var me = S.world.me;
     me[it.key] = !me[it.key];
     if (me[it.key]) {
-      if (it.key === 'kiosk') { me.st().fees += it.fee; say('키오스크를 들였어요. 오늘 사용료 30,000원. 손님이 스스로 계산해요(조금 느려요).', 'info'); }
-      else say('CCTV를 달았어요. 내일부터 하루 15,000원, 분실이 줄어요.', 'info');
-    } else say(it.name + '를 뺐어요.', 'info');
+      me.st().fees += it.fee;
+      if (it.key === 'kiosk') say('키오스크를 들였어요. 오늘 사용료 30,000원. 손님이 스스로 계산해요(조금 느려요).', 'info');
+      else say('창고에 선반 한 단을 달았어요. 상자 ' + me.room() + '개까지 들어가요. 하루 ' + won(it.fee) + '원.', 'info');
+    } else say(it.key === 'kiosk' ? '키오스크를 뺐어요.' : '창고 선반을 뺐어요. 상자 ' + me.room() + '개까지 들어가요.', 'info');
   }
 
   // ---------- 문자중계 ----------
@@ -748,6 +922,8 @@ var GAME = (function () {
     draw(SPR.weather(fw, 2), x + 520, y + 20);
     txt('그날 예보 ' + WNAME[fw], x + 560, y + 44, 16, true);
     txt('추천 수량은 최근 판매와 장부로만 계산해요. 날씨와 장부 오류는 몰라요.', x + 28, y + 74, 14, false, COL.sub);
+    outlookLine(me.outlook(arr), x + 28, y + 102, 15);
+    txt('상온은 창고가 차면 통로에 쌓이고, 냉장·냉동은 매대가 끝이라 넘치면 버려요', x + wd - 28, y + 102, 13, false, COL.sub, 'right');
     button('추천대로 되돌리기', x + wd - 360, y + 20, 170, 40, function () { delete me.override[arr]; }, { size: 15 });
     button('닫기', x + wd - 178, y + 20, 150, 40, closeOrder, { size: 16, fill: COL.green, color: '#FFFDF8' });
     // 줄 만들기
@@ -755,12 +931,12 @@ var GAME = (function () {
     CATS.forEach(function (c, ci) { lines.push({ head: ci }); BY_CAT[ci].forEach(function (p) { lines.push({ i: p.idx }); }); });
     var half = 0, bestMax = 1e9;
     lines.forEach(function (ln, k) { if (ln.head != null && k > 0) { var m = Math.max(k, lines.length - k); if (m < bestMax) { bestMax = m; half = k; } } });
-    var top = y + 116, colW = (wd - 84) / 2, lh = Math.min(24, (y + h - 18 - top) / bestMax);
+    var top = y + 136, colW = (wd - 84) / 2, lh = Math.min(24, (y + h - 18 - top) / bestMax);
     [0, 1].forEach(function (col) {
       var cx = x + 28 + col * (colW + 28);
-      var heads = ['상품', '장부', '매대', '어제', '추천', '발주', '예보 영향'];
-      var hxs = [0, 230, 290, 350, 410, 500, colW - 4];
-      heads.forEach(function (hd, k) { txt(hd, cx + hxs[k], top - 8, 12, false, COL.sub, k === 0 ? 'left' : (k === 6 ? 'right' : 'center')); });
+      var heads = ['상품', '자리', '장부', '매대', '어제', '추천', '발주', '예보 영향'];
+      var hxs = [0, 190, 240, 295, 350, 410, 500, colW - 4];
+      heads.forEach(function (hd, k) { txt(hd, cx + hxs[k], top - 8, 12, false, COL.sub, k === 0 ? 'left' : (k === 7 ? 'right' : 'center')); });
       var part = col === 0 ? lines.slice(0, half) : lines.slice(half);
       part.forEach(function (ln, k) {
         var ly = top + k * lh;
@@ -777,15 +953,18 @@ var GAME = (function () {
         var alive = me.shelfAlive(i);
         var yest = w.day > 0 ? (me.sales[i][w.day - 1] || 0) : '−';
         txt(p.name, cx, ly + 16, 14, ed, ed ? COL.green : COL.ink);
-        txt(String(v.ledger), cx + 230, ly + 16, 14, false, COL.ink, 'center');
-        txt(String(alive), cx + 290, ly + 16, 14, alive === 0, alive === 0 ? COL.red : COL.ink, 'center');
+        txt(String(p.cap), cx + 190, ly + 16, 13, false, COL.sub, 'center');
+        txt(String(v.ledger), cx + 240, ly + 16, 14, false, COL.ink, 'center');
+        txt(String(alive), cx + 295, ly + 16, 14, alive === 0, alive === 0 ? COL.red : COL.ink, 'center');
         txt(String(yest), cx + 350, ly + 16, 14, false, COL.sub, 'center');
         txt(String(r), cx + 410, ly + 16, 14, false, COL.sub, 'center');
         button('−', cx + 452, ly + 1, 24, lh - 3, function () { me.setOrder(i, arr, q - 1); }, { size: 14, flat: true });
-        txt(String(q), cx + 500, ly + 16, 15, true, ed ? COL.green : COL.ink, 'center');
+        var ovr = me.overAt(i, arr, q);
+        txt(String(q), cx + 500, ly + 16, 15, true, ovr ? COL.red : ed ? COL.green : COL.ink, 'center');
         button('+', cx + 524, ly + 1, 24, lh - 3, function () { me.setOrder(i, arr, q + 1); }, { size: 14, flat: true });
         var m = SD.wMult(p, fw) * SD.WEATHER[fw].traffic;
-        if (Math.abs(m - 1) > 0.12) txt((m > 1 ? '많이 나감 ×' : '덜 나감 ×') + (Math.round(m * 10) / 10), cx + colW - 4, ly + 16, 12, m > 1, m > 1 ? COL.ink : COL.sub, 'right');
+        if (ovr) txt('자리 넘쳐 ' + ovr + '개 버림', cx + colW - 4, ly + 16, 12, true, COL.red, 'right');
+        else if (Math.abs(m - 1) > 0.12) txt((m > 1 ? '많이 나감 ×' : '덜 나감 ×') + (Math.round(m * 10) / 10), cx + colW - 4, ly + 16, 12, m > 1, m > 1 ? COL.ink : COL.sub, 'right');
         if (k % 2 === 1) { ctx.fillStyle = 'rgba(52,46,50,0.03)'; ctx.fillRect(cx - 6, ly, colW + 10, lh); }
       });
     });
@@ -817,9 +996,49 @@ var GAME = (function () {
     if (!out.length) out.push('조용한 하루였어요.');
     return out.slice(0, 5);
   }
+  // 하루 끝 원인 정리: 결과마다 왜 그랬는지 한 줄씩(숨은 규칙도 여기서 드러남)
+  function dayCauses(d) {
+    var me = S.world.me, a = me.stats[d], out = [], why = a.soWhy || {};
+    function join(list) { return list.filter(function (x) { return x[1] > 0; }).map(function (x) { return x[0] + ' ' + x[1]; }).join(' · '); }
+    if (a.stockouts) out.push({ k: '결품 ' + a.stockouts + '건', t: join([['장부 어긋남', why.ledger || 0], ['창고엔 있는데 진열 못함', why.shelve || 0], ['발주 모자람', why.order || 0]]) });
+    var other = Math.max(0, a.expWaste - a.fifoWaste);
+    if (a.wasteUnits) out.push({ k: '폐기 ' + a.wasteUnits + '개', t: join([['유통기한', other], ['안쪽 것부터 팔려 기한 넘김', a.fifoWaste], ['냉장·냉동 자리 넘침', a.overWaste], ['냉장 상자 못 넣음', a.lateWaste]]) });
+    var noGoods = Math.max(0, a.lost - a.lostQueue - a.lostAisle);
+    if (a.lost) out.push({ k: '떠난 손님 ' + a.lost + '명', t: join([['물건 없음', noGoods], ['줄이 김', a.lostQueue], ['통로 막힘', a.lostAisle]]) });
+    var slip = join([['지친 검수가 놓친 줄', a.checkSlip], ['지친 계산이 안 찍은 것', a.scanSlip]]);
+    if (slip) out.push({ k: '피곤해서', t: slip });
+    var good = join([['실사로 고친 장부', a.found], ['검수로 잡은 줄', a.caught], ['마감 할인 판매', a.discUnits || 0]]);
+    if (good) out.push({ k: '잘한 것', t: good, good: true });
+    return out;
+  }
+  // AI와 가장 크게 갈린 곳(순이익 기준)
+  function gapLine(d) {
+    var w = S.world, a = w.me.stats[d], b = w.ai.stats[d];
+    var parts = [['판매 이익', (a.sales - a.cogs) - (b.sales - b.cogs)], ['폐기', -(a.waste - b.waste)],
+      ['장부 손실', -((a.shrink + a.missBilled) - (b.shrink + b.missBilled))], ['인건비·사용료', -((a.labor + a.fees) - (b.labor + b.fees))]];
+    parts.sort(function (x, y) { return x[1] - y[1]; });
+    var lo = parts[0], hi = parts[parts.length - 1], out = [];
+    if (lo[1] < -3000) out.push('AI보다 ' + lo[0] + '에서 ' + man(-lo[1]).slice(1) + ' 덜 남김');
+    if (hi[1] > 3000) out.push(hi[0] + '에서 ' + man(hi[1]).slice(1) + ' 더 남김');
+    return out.join(' · ') || 'AI와 비슷하게 했어요';
+  }
+  // 다음 날 해 볼 것: 가장 큰 원인 하나에 맞춘 한 줄
+  function nextTip(d) {
+    var me = S.world.me, a = me.stats[d], why = a.soWhy || {}, c = [];
+    c.push([(why.ledger || 0) * 1.2, '빈 칸 위 빨간 "장부 N"을 눌러 실사해요. 한가한 오후가 좋아요.']);
+    c.push([why.shelve || 0, '아침 진열이 밀려요. 아침엔 진열에 사람을 더 두거나 단기 알바를 불러요.']);
+    c.push([(why.order || 0) * 0.8, '발주서에서 예보 영향이 큰 줄을 늘려요.']);
+    c.push([(a.overWaste + a.lateWaste) * 0.8, '발주서의 빨간 "버림" 숫자가 0이 되게 냉장·냉동을 줄여요.']);
+    c.push([a.lostQueue * 1.5, '점심·저녁엔 계산대 두 자리를 다 채워요.']);
+    c.push([a.lostAisle * 2, '창고가 넘쳐요. 상온 발주를 줄이거나 창고 선반을 들여요.']);
+    c.push([(a.checkSlip + a.scanSlip) * 3, '지친 직원은 잠깐 휴식 칸에 놓아요. 피곤하면 실수가 나요.']);
+    c.push([(a.expWaste) * 0.3, '19시 마감 할인을 하면 버릴 걸 팔 수 있어요.']);
+    c.sort(function (x, y) { return y[0] - x[0]; });
+    return c[0][0] > 0 ? c[0][1] : '좋았어요. 내일도 이렇게 해 봐요.';
+  }
   function drawDayEnd() {
     var w = S.world, me = w.me, ai = w.ai, d = w.day;
-    var wd = 760, h = 620, x = W / 2 - wd / 2, y = H / 2 - h / 2;
+    var wd = 800, h = 720, x = W / 2 - wd / 2, y = H / 2 - h / 2;
     card(x, y, wd, h);
     txt((d + 1) + '일째(' + wday(d) + ') 마감', x + 32, y + 52, 28, true);
     draw(SPR.weather(w.weather.actual[d], 2), x + wd - 70, y + 22);
@@ -841,8 +1060,16 @@ var GAME = (function () {
       txt(r[1], c1, ry, 18, true, COL.ink, 'right');
       txt(r[2], c2, ry, 18, true, COL.ink, 'right');
     });
-    txt('오늘 있었던 일', x + 32, y + 350, 17, true);
-    dayHighlights(d).forEach(function (s, k) { txt('· ' + s, x + 32, y + 380 + k * 26, 15, false); });
+    txt('왜 이렇게 됐나', x + 32, y + 340, 17, true);
+    txt(gapLine(d), x + wd - 32, y + 340, 14, false, COL.sub, 'right');
+    dayCauses(d).forEach(function (c, k) {
+      var ry = y + 372 + k * 28;
+      txt(c.k, x + 32, ry, 15, true, c.good ? COL.green : COL.ink);
+      fitTxt(c.t, x + 172, ry, wd - 204, 15, false, COL.ink, 'left', 12);
+    });
+    rr(x + 24, y + h - 186, wd - 48, 50, 9, COL.yellowSoft, COL.yellow, 1.5);
+    txt('내일 해 볼 것', x + 40, y + h - 155, 15, true);
+    fitTxt(nextTip(d), x + 150, y + h - 155, wd - 196, 15, false, COL.ink, 'left', 12);
     var nd = d + 1;
     var fw = w.weather.forecast[nd];
     rr(x + 24, y + h - 120, wd - 48, 44, 9, '#F1EDE7');
@@ -1236,10 +1463,11 @@ var GAME = (function () {
     txt('예보 ' + WNAME[fw], x + wd - 52, y + 23, 15, false, COL.sub, 'right');
     var edited = me.override[arr] ? Object.keys(me.override[arr]).length : 0;
     txt('추천대로 ' + (P.length - edited) + '품목 · 고친 ' + edited + '품목', x + 16, y + 52, 15, false, COL.sub);
-    var rows = weatherRows(arr, 2);
-    if (!rows.length) txt('예보로 크게 달라질 품목은 없어요.', x + 16, y + 92, 16, false);
+    outlookLine(me.outlook(arr), x + 16, y + 80, 14, true);
+    var rows = weatherRows(arr, 1);
+    if (!rows.length) txt('예보로 크게 달라질 품목은 없어요.', x + 16, y + 120, 16, false);
     rows.forEach(function (o, k) {
-      var ry = y + 64 + k * 46;
+      var ry = y + 94 + k * 46;
       rr(x + 12, ry, wd - 24, 40, 8, COL.panel, COL.line, 1.5);
       fitTxt(P[o.i].name, x + 24, ry + 26, 150, 16, true);
       txt('예보 ×' + (Math.round(o.m * 10) / 10), x + 186, ry + 26, 15, false, COL.sub);
@@ -1249,10 +1477,7 @@ var GAME = (function () {
   }
   function mInvest(x, y, wd, h) {
     var me = S.world.me;
-    var items = [
-      { key: 'kiosk', name: '키오스크', desc: '계산대 한 자리 더 · 분실 조금 늘어남', fee: C.KIOSK_FEE },
-      { key: 'cctv', name: 'CCTV', desc: '내일부터 분실이 줄어요', fee: C.CCTV_FEE }
-    ];
+    var items = INVEST;
     items.forEach(function (it, k) {
       var ry = y + k * 108, on = me[it.key];
       rr(x + 12, ry, wd - 24, 100, 10, on ? COL.greenSoft : COL.panel, on ? COL.green : COL.line, 2);
@@ -1287,6 +1512,7 @@ var GAME = (function () {
       txt(BY_CAT[ci].length + '품목' + (ed ? ' · 고침 ' + ed : ''), gx + 10, gy + 44, 14, false, on ? '#E8E2DA' : (ed ? COL.green : COL.sub));
       hit(gx, gy, gw, gh, function () { S.ocat = ci; });
     });
+    outlookParts(me.outlook(arr)).forEach(function (pt, k) { txt(pt.t, 24, 384 + k * 20, 15, true, pt.bad ? COL.red : COL.sub); });
     // 오른쪽: 고른 카테고리
     var rx = 318, rw = W - 16 - rx, list = BY_CAT[ci0];
     txt(CATS[ci0].name, rx, 96, 19, true);
@@ -1311,10 +1537,12 @@ var GAME = (function () {
       txt(String(alive), cols.shelf, mid, 16, alive === 0, alive === 0 ? COL.red : COL.ink, 'center');
       txt(String(r), cols.rec, mid, 16, false, COL.sub, 'center');
       button('−', cols.minus, ly + 2, 56, lh - 4, function () { me.setOrder(i, arr, q - 1); }, { size: 22, flat: true });
-      txt(String(q), cols.qty, mid + 1, 19, true, ed ? COL.green : COL.ink, 'center');
+      var ovr = me.overAt(i, arr, q);
+      txt(String(q), cols.qty, mid + 1, 19, true, ovr ? COL.red : ed ? COL.green : COL.ink, 'center');
       button('+', cols.plus, ly + 2, 56, lh - 4, function () { me.setOrder(i, arr, q + 1); }, { size: 22, flat: true });
       var m = SD.wMult(p, fw) * SD.WEATHER[fw].traffic;
-      if (Math.abs(m - 1) > 0.12) txt((m > 1 ? '많이 ×' : '덜 ×') + (Math.round(m * 10) / 10), cols.fc, mid, 15, m > 1, m > 1 ? COL.ink : COL.sub, 'right');
+      if (ovr) txt('버림 ' + ovr, cols.fc, mid, 15, true, COL.red, 'right');
+      else if (Math.abs(m - 1) > 0.12) txt((m > 1 ? '많이 ×' : '덜 ×') + (Math.round(m * 10) / 10), cols.fc, mid, 15, m > 1, m > 1 ? COL.ink : COL.sub, 'right');
     });
   }
   // ---- 휴대폰 하루 끝 ----
@@ -1342,12 +1570,16 @@ var GAME = (function () {
     });
     function y0(k) { return 120 + k * 34; }
     var hx = 504, hw = W - 16 - hx - 16, cy = 50;
-    txt('오늘 있었던 일', hx, cy, 18, true);
-    cy += 30;
-    dayHighlights(d).forEach(function (s) {
-      wrap(s, hw - 16, 16, false).forEach(function (l, j) { if (cy < 276) txt((j ? '  ' : '· ') + l, hx, cy, 16, false); cy += 22; });
+    txt('왜 이렇게 됐나', hx, cy, 18, true);
+    cy += 28;
+    dayCauses(d).forEach(function (c) {
+      if (cy > 200) return;
+      txt(c.k, hx, cy, 15, true, c.good ? COL.green : COL.ink); cy += 20;
+      wrap(c.t, hw - 8, 14, false).slice(0, 2).forEach(function (l) { if (cy < 226) txt(l, hx, cy, 14, false, COL.sub); cy += 19; });
       cy += 4;
     });
+    rr(hx - 8, 234, hw + 8, 50, 8, COL.yellowSoft, COL.yellow, 1.5);
+    wrap('내일: ' + nextTip(d), hw - 8, 14, false).slice(0, 2).forEach(function (l, j) { txt(l, hx, 254 + j * 19, 14, j === 0, COL.ink); });
     var nd = d + 1, fw = w.weather.forecast[nd];
     rr(22, 290, W - 44, 46, 9, '#F1EDE7');
     draw(SPR.weather(fw, 2), 32, 297);

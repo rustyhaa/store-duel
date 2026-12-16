@@ -22,7 +22,7 @@ function fixVisiblePhantom(S, w) {
   if (S.countingCats().length) return null;
   for (let i = 0; i < P.length; i++) {
     const v = S.inv[i];
-    if (S.shelfAlive(i) === 0 && S.alive(v.back) === 0 && v.ledger >= 3 && v.countedDay !== w.day) return P[i].category;
+    if (S.shelfAlive(i) === 0 && S.alive(v.back) === 0 && v.ledger - S.dead(v.shelf) - S.dead(v.back) >= 3 && v.countedDay !== w.day) return P[i].category;
   }
   return null;
 }
@@ -44,8 +44,19 @@ function makeOperator(name, off) {
         let expect = 0; a.items.forEach(it => { expect += Math.min(it.n, S.forecast(it.i) * share); });
         S.decideDiscount(a.n > expect * 1.4);
       }
-      // 사람처럼: 하루 두 번까지만 빈 매대를 눌러 실사
-      if (!off.count && w.t > 9 * 60 && ((S._counts || {})[w.day] || 0) < (off.countMax || 1)) { const cat = fixVisiblePhantom(S, w); if (cat && S.sendCount(cat)) { S._counts = S._counts || {}; S._counts[w.day] = (S._counts[w.day] || 0) + 1; } }
+      // 사람처럼: 장부엔 있는데 빈 매대를 봐 두었다가 한가할 때 실사(하루 두 번까지, 줄이 짧을 때만)
+      if (!off.count) {
+        S._seen = S._seen || {}; S._counts = S._counts || {};
+        const cat = fixVisiblePhantom(S, w); if (cat) S._seen[cat] = w.day;
+        const n = S._counts[w.day] || 0;
+                const free = alba && !alba.errand && (alba.task === 'shelve' || alba.task === 'rest');
+        if (n < 2 && free && S.queue.length <= 1 && !S.countingCats().length) {
+          // 발주 마감(10시) 전: 고친 장부가 그날 발주에 바로 들어가 다음 날 아침에 채워짐
+          const calm = w.t >= 8.5 * 60 && w.t < 10 * 60;
+          const pick = calm && Object.keys(S._seen).find(c => S._seen[c] <= w.day);
+          if (pick && S.sendCount(pick)) { delete S._seen[pick]; S._counts[w.day] = n + 1; }
+        }
+      }
       if (alba && !alba.errand) {
         const q = S.queue.length;
         if (!off.rest && alba.task === 'shelve' && w.t >= 14 * 60 && w.t < 15.5 * 60 && q <= 1 && !alba.carry.length && alba.energy < 80) S.assign(alba, 'rest');
@@ -64,6 +75,7 @@ const noCheck = makeOperator('운영에서 검수만 뺌', { check: true });
 const noRest = makeOperator('운영에서 휴식만 뺌', { rest: true });
 const noDisc = makeOperator('운영에서 마감 할인만 뺌(늘 폐기)', { disc: true });
 const noCount = makeOperator('운영에서 실사만 뺌', { count: true });
+const noWeather = makeOperator('운영에서 날씨 발주만 뺌', { weather: true });
 
 function play(seed, policy, trace) {
   const w = new SD.World(seed);
@@ -82,14 +94,16 @@ function play(seed, policy, trace) {
   };
 }
 
-module.exports = { play, passive, weatherOnly, operator, noCheck, noRest, noDisc, noCount, SD };
+module.exports = { play, passive, weatherOnly, operator, noCheck, noRest, noDisc, noCount, noWeather, SD };
 if (require.main !== module) return;
 const N = +(process.argv[2] || 60);
 const seeds = []; const base = new Date('2026-12-16');
 for (let k = 0; k < N; k++) { const d = new Date(base.getTime() + k * 86400000); seeds.push(d.toISOString().slice(0, 10)); }
 const pct = x => (x * 100).toFixed(0) + '%';
 const avg = (rs, k) => rs.reduce((a, r) => a + r[k], 0) / rs.length;
-for (const pol of [passive, weatherOnly, operator, noCheck, noRest, noDisc, noCount]) {
+const only = process.argv[3] ? process.argv[3].split(',') : null;
+const POLS = { passive, weatherOnly, operator, noCheck, noRest, noDisc, noCount, noWeather };
+for (const pol of Object.keys(POLS).filter(k => !only || only.includes(k)).map(k => POLS[k])) {
   const rs = seeds.map(s => play(s, pol));
   const wins = rs.filter(r => r.me > r.ai).length;
   console.log(`\n[${pol.name}] ${N}판`);
