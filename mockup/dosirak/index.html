@@ -1,0 +1,54 @@
+<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><title>도시락 몇 개 시킬래? · 시안</title>
+<meta name="viewport" content="width=device-width"><style>
+@font-face{font-family:P;src:url(../../assets/fonts/Pretendard-Regular.otf)}
+@font-face{font-family:P;font-weight:700;src:url(../../assets/fonts/Pretendard-Bold.otf)}
+/* 색 뜻: 초록=번 돈·누를 곳 / 빨강=잃은 돈 / 나머지는 무채색 */
+:root{--ink:#342E32;--sub:#766F76;--paper:#FFFDF8;--line:#E4DED4;--g:#2F7D4F;--r:#C93F48}
+*{box-sizing:border-box;margin:0}body{font-family:P,sans-serif;color:var(--ink);background:#E9E4DB;padding:40px;width:max-content}
+b,h2,.big{font-weight:700}.row{display:flex;gap:32px}.cap{font-size:18px;font-weight:700;margin-bottom:14px}
+.ph{width:392px;height:848px;background:var(--paper);border-radius:28px;overflow:hidden;display:flex;flex-direction:column;position:relative}
+.top{height:76px;padding:0 24px;display:flex;align-items:center;justify-content:space-between;font-size:17px;flex:none}.top b{font-size:20px}
+canvas{display:block;width:392px;height:448px;image-rendering:pixelated;flex:none}
+.bot{flex:1;padding:24px;display:flex;flex-direction:column;align-items:center;text-align:center}
+h2{font-size:26px;line-height:1.35}.s{font-size:16px;color:var(--sub);line-height:1.5}.g{color:var(--g)}.r{color:var(--r)}
+.btn{margin-top:auto;width:100%;height:60px;border-radius:16px;background:var(--g);color:#fff;font-size:19px;font-weight:700;display:grid;place-items:center}
+.step{display:flex;align-items:center;gap:26px;margin:14px 0 8px}.step i{font-style:normal;width:60px;height:60px;border-radius:16px;border:2px solid var(--ink);display:grid;place-items:center;font-size:30px;font-weight:700}.step .big{font-size:68px;line-height:1;width:96px}
+.stamp{position:absolute;left:0;right:0;top:150px;text-align:center;font-size:58px;font-weight:700;color:var(--g)}
+.stamp span{background:var(--paper);padding:8px 26px;border-radius:18px}
+.dark{background:#29252B;color:#FFFDF8}.dark .s{color:#B9B2BB}.dark .r{color:#FF8A8F}.dark .btn{background:#FFFDF8;color:var(--ink)}
+.res{padding:40px 24px 24px;flex:1;display:flex;flex-direction:column}
+.bar{margin-top:22px}.bar p{display:flex;justify-content:space-between;font-size:17px;margin-bottom:8px}.bar u{display:block;height:26px;border-radius:6px;background:var(--sub);text-decoration:none}
+.days{display:flex;gap:6px;align-items:flex-end;height:148px;margin-top:10px}.days div{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:13px;color:var(--sub)}
+.days span{width:100%;border-radius:3px;background:#CFC8BE}.days span.m{background:var(--r)}
+.box{border:2px solid var(--ink);border-radius:16px;padding:18px;margin-top:20px;font-size:18px;line-height:1.5}
+</style></head><body><div class="row" id="row"></div>
+<script src="../../game/src/sprites.js"></script><script>
+// 같은 10일치 예시. 화면의 모든 숫자는 여기서 계산한다.
+const D=[13,17,11,18,15,10,17,16,12,19],O=[16,13,13,12,12,12,10,11,11,11],WIN=3000,LOSE=2000;
+const won=n=>n.toLocaleString('ko-KR')+'원';
+const prof=(o,d)=>Math.min(o,d)*WIN-Math.max(0,o-d)*LOSE;
+const cash=k=>D.slice(0,k).reduce((a,d,i)=>a+prof(O[i],d),0);
+const left=D.reduce((a,d,i)=>a+Math.max(0,O[i]-d),0),miss=D.map((d,i)=>Math.max(0,d-O[i])),missN=miss.reduce((a,b)=>a+b);
+let bq=0,bp=-1e9;for(let q=1;q<=24;q++){const p=D.reduce((a,d)=>a+prof(q,d),0);if(p>bp){bp=p;bq=q}}
+const bl=D.reduce((a,d)=>a+Math.max(0,bq-d),0),T=6;
+const BOX=['KKKKKKKKKKKK','KWWWWKoOOOoK','KWWWWKOOOOOK','KWKWWKKKKKKK','KWWWWKYYGGGK','KWWWWKYYGGgK','KKKKKKKKKKKK'];
+function scene(cv,n,people,o={}){const x=cv.getContext('2d');cv.width=98;cv.height=112;const f=(c,a,b,w,h)=>{x.fillStyle=c;x.fillRect(a,b,w,h)};
+ const dk=o.dark;f(dk?'#3A353D':'#F1EBE0',0,0,98,64);for(let r=0;r<4;r++)for(let c=0;c<7;c++)f(dk?((r+c)%2?'#322D35':'#363139'):((r+c)%2?'#EDE6DA':'#F7F2EA'),c*14,64+r*14,14,14);
+ f('#342E32',3,5,92,59);f(dk?'#4A444E':'#DDE6E6',5,7,88,55);
+ for(let r=0;r<4;r++){f(dk?'#5E5763':'#969198',5,18+r*14,88,2);for(let c=0;c<6;c++){const i=r*6+c;if(i>=n)continue;
+  const bx=Math.round(7+c*14.4),by=11+r*14;BOX.forEach((s,yy)=>[...s].forEach((ch,xx)=>f(SPR.PAL[ch],bx+xx,by+yy,1,1)));}}
+ f(dk?'#4A444E':'#C9C3BC',3,64,92,2);
+ people.forEach(([k,px,py,box,a])=>{x.globalAlpha=a||1;if(!a)f('#D9D1C5',px+2,py+18,12,2);x.drawImage(SPR.char(k,0,0,1),px,py);x.globalAlpha=1;
+  if(box)BOX.forEach((s,yy)=>[...s].forEach((ch,xx)=>f(SPR.PAL[ch],px+2+xx,py+12+yy,1,1)));});}
+function phone(cap,html,draw,cls=''){const d=document.createElement('div');d.innerHTML=`<div class="cap">${cap}</div><div class="ph ${cls}">${html}</div>`;row.append(d);if(draw)draw(d.querySelector('canvas'))}
+const top_=(d,c)=>`<div class="top"><span>${d}일째 <span class="s">/ 10일</span></span><b>${won(c)}</b></div>`;
+phone('1. 아침: 숫자 하나만 정한다',top_(T+1,cash(T))+`<canvas></canvas><div class="bot"><h2>도시락, 몇 개 시킬래?</h2><div class="step"><i>−</i><span class="big">${O[T]}</span><i>+</i></div><p class="s">어제 ${O[T-1]}개 시켜서 <b class="r">${O[T-1]-D[T-1]}개 버림</b><br>팔면 +3천 원 · 남으면 −2천 원</p><div class="btn">시키기</div></div>`,c=>scene(c,O[T],[['mgr',41,82]]));
+phone('2. 낮: 5초 동안 팔린다',top_(T+1,cash(T)+7*WIN)+`<canvas></canvas><div class="bot"><h2 class="g" style="font-size:44px">+${won(7*WIN)}</h2><p class="s" style="margin-top:10px">7개 팔림 · 3개 남음</p></div>`,c=>scene(c,3,[['cust1',10,70],['cust2',34,76,1],['cust0',62,84,1],['mgr',78,66]]));
+phone('3. 저녁: 완판! 기분 좋다',top_(T+1,cash(T+1))+`<canvas></canvas><div class="stamp"><span>완판!</span></div><div class="bot"><h2>${O[T]}개 다 팔았어요</h2><p class="s" style="margin-top:8px">버린 도시락 0개</p><h2 class="g" style="font-size:36px;margin-top:10px">+${won(prof(O[T],D[T]))}</h2><div class="btn">다음 날</div></div>`,c=>scene(c,0,[['mgr',41,78]]));
+phone('4. 10일 뒤: 그날을 다시 보면',`<div class="top"><span>${T+1}일째, 완판한 그날</span></div><canvas></canvas><div class="bot"><h2>완판한 뒤에도<br><span class="r">${miss[T]}명</span>이 더 왔었어요</h2><p class="s" style="margin-top:10px">빈 매대만 보고 그냥 돌아갔어요</p><div class="btn">10일 모두 보기</div></div>`,c=>scene(c,0,[['cust1',6,66,0,.5],['cust2',29,68,0,.5],['cust0',52,66,0,.5],['cust3',75,68,0,.5],['cust2',17,90,0,.5],['cust1',41,91,0,.5],['cust0',64,90,0,.5]],{dark:1}),'dark');
+const mx=missN*WIN;
+phone('5. 결과: 한 장으로 끝난다',`<div class="res"><h2>아끼려다 더 놓쳤어요</h2><div class="bar"><p><span>버린 도시락 ${left}개</span><b>${won(left*LOSE)}</b></p><u style="width:${left*LOSE/mx*100}%"></u></div><div class="bar"><p><span>그냥 돌아간 손님 ${missN}명</span><b class="r">${won(mx)}</b></p><u style="background:var(--r)"></u></div>
+<p style="font-size:16px;margin-top:28px"><b>날마다 찾아온 손님</b> <span class="s">· 빨강은 놓친 손님</span></p><div class="days">${D.map((d,i)=>`<div>${miss[i]?`<span class="m" style="height:${miss[i]*6}px"></span>`:''}<span style="height:${Math.min(d,O[i])*6}px"></span>${i+1}</div>`).join('')}</div>
+<div class="box">매일 <b>${bq}개</b>씩 시켰다면<br>${bl}개를 버리고도 <b class="g">${won(bp-cash(10))} 더</b> 벌었어요</div><div class="btn">친구는 몇 개 시킬까? 보내기</div></div>`);
+console.log(JSON.stringify({left,missN,bq,bl,diff:bp-cash(10)}));
+</script></body></html>
