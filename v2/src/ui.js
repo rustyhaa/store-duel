@@ -32,19 +32,25 @@ export function night(root, sim, icons, { onSend, onChange }) {
   const cut = rec.some((r, i) => r !== q[i]);
   const side = $(`<div class="nside"><h2 class="in">${d ? d + '일째 밤' : '문 열기 전날 밤'}</h2><p class="in" style="animation-delay:.1s">${d === 0 ? '오늘 밤 발주한 물건이 내일 새벽에 들어와요.' : `길 건너 AI도 지금 발주 중이에요. AI는 최근 판매와 장부만 믿어요.`}</p></div>`);
   const e = $(`<div class="night"><div class="nh"><div><h2>${d + 1}일째 발주서</h2><p>1묶음 = ${PACK}개 · 매대 한 칸에 ${CAP}묶음</p></div><div class="fc">${wx(f.w)}<div><small>내일 예보</small><b>${WEATHER[f.w].name} ${Math.round(f.p * 100)}%</b></div></div></div>
-  <div class="wl">${WLINE[f.w]}${cut ? ' 현금이 모자라 추천을 다 담지 못했어요.' : ''}</div><div class="rows"><div class="rh"><span></span><span>상품</span><span>어제<br>판매</span><span>장부<br>재고</span><span>추천</span><span>발주(묶음)</span></div></div>
-  <div class="nright">${d > 0 ? `<div class="grow">${Object.entries(UPGRADES).map(([k, u]) => `<button class="up1" data-k="${k}"><span>${u.name}<br><small>${u.desc}</small></span><em class="num"></em></button>`).join('')}</div>` : ''}
+  <div class="wl">${WLINE[f.w]}${cut ? ' 현금이 모자라 추천을 다 담지 못했어요.' : ''}</div><div class="rows"><div class="rh"><span></span><span>상품</span><span>어제<br><i class="x">판매</i></span><span>장부<br><i class="x">재고</i></span><span>추천</span><span>발주(묶음)</span></div></div>
+  <div class="nright">${d > 0 ? `<button class="gt" aria-expanded="false"><span>가게에 투자하기</span><em></em></button><div class="grow">${Object.entries(UPGRADES).map(([k, u]) => `<button class="up1" data-k="${k}"><span>${u.name}<br><small>${u.desc}</small></span><em class="num"></em></button>`).join('')}</div>` : ''}
   <div class="nf"><div class="m num"><div><small>현금</small><b class="c"></b></div><div><small>발주 금액</small><b class="o"></b></div><div class="left"><small>남는 돈</small><b class="l"></b></div></div><button class="re">추천대로</button><button class="go">발주 보내기</button></div></div></div>`);
   const rows = e.querySelector('.rows'), rE = P.map((p, i) => {
-    const miss = last && last.miss[i], sm = miss ? `<small class="bad">${miss}묶음 못 팔았어요</small>` : `<small>${p.life === 1 ? '하루만 팔 수 있어요' : p.life ? p.life + '일 팔 수 있어요' : '오래 가요'}</small>`;
+    const miss = last && last.miss[i], sm = miss ? `<small class="bad">${miss}묶음 놓쳤어요</small>` : `<small>${p.life === 1 ? '하루만 팔 수 있어요' : p.life ? p.life + '일 팔 수 있어요' : '오래 가요'}</small>`;
     const r = $(`<div class="row"><img src="${icons[p.id]}" alt=""><div class="nm"><b>${p.name}</b>${sm}</div><span class="v num">${last ? last.sold[i] : '−'}</span><span class="v num">${sim.inv[i].ledger}</span><span class="v rec num">${rec[i]}</span><div class="st"><button aria-label="${p.name} 줄이기">−</button><b class="num"></b><button aria-label="${p.name} 늘리기">+</button></div></div>`);
     const [m, a] = r.querySelectorAll('button'); const hold = (b, k) => { let t; const go = () => { chg(i, k); }; b.onpointerdown = ev => { ev.preventDefault(); go(); t = setTimeout(function f() { go(); t = setTimeout(f, 90); }, 380); }; b.onpointerup = b.onpointerleave = b.onpointercancel = () => clearTimeout(t); b.onkeydown = ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); ev.stopPropagation(); go(); } }; }; hold(m, -1); hold(a, 1); rows.append(r); return r;
   });
+  // 가려진 상품이 있으면 몇 개 더 있는지 알려 줌
+  const more = $('<div class="more"><button></button></div>'), mb = more.firstElementChild; rows.append(more);
+  const hint = () => { const b = rows.getBoundingClientRect().bottom, n = rE.filter(r => { const q = r.getBoundingClientRect(); return q.top + q.height * .6 > b; }).length; more.classList.toggle('on', n > 0); mb.textContent = `아래에 ${n}개 더 ↓`; };
+  mb.onclick = () => rows.scrollTo({ top: rows.scrollHeight, behavior: 'smooth' }); rows.addEventListener('scroll', hint, { passive: true }); if (window.ResizeObserver) new ResizeObserver(hint).observe(rows);
+  const gt = e.querySelector('.gt'); if (gt) gt.onclick = () => { const on = e.classList.toggle('inv'); gt.setAttribute('aria-expanded', on); A.play('tap'); };
   const nf = e.querySelector('.nf'), shake = () => { nf.classList.remove('shk'); void nf.offsetWidth; nf.classList.add('shk'); A.play('no'); };
   function chg(i, k) { const n = q[i] + k; if (n < 0 || n > 24) return; if (k > 0 && sim.orderCost(q) + P[i].cost * PACK > sim.cash) return shake(); q[i] = n; A.play('tap'); draw(); }
   function draw() {
     rE.forEach((r, i) => { r.querySelector('.st b').textContent = q[i]; r.classList.toggle('up', q[i] > rec[i]); r.classList.toggle('dn', q[i] < rec[i]); }); const o = sim.orderCost(q);
     e.querySelector('.c').textContent = won(sim.cash); e.querySelector('.o').textContent = won(o); e.querySelector('.l').textContent = won(sim.cash - o); nf.classList.toggle('over', o > sim.cash); e.querySelector('.go').disabled = o > sim.cash;
+    if (gt) { const n = Object.keys(UPGRADES).filter(k => sim.up[k]).length, can = Object.keys(UPGRADES).filter(k => !sim.up[k] && sim.cash - o >= UPGRADES[k].price).length; gt.querySelector('em').textContent = can ? `지금 ${can}가지 가능` : n ? `${n}가지 들여놨어요` : '돈이 모자라요'; }
     e.querySelectorAll('.up1').forEach(b => { const k = b.dataset.k, u = UPGRADES[k], on = sim.up[k]; b.classList.toggle('on', on); b.disabled = (on && !u.daily) || (!on && sim.cash - o < u.price); b.querySelector('em').textContent = on ? (u.daily ? '내일 와요 · 취소' : '들여놨어요') : won(u.price) + '원'; });
   }
   e.querySelectorAll('.up1').forEach(b => b.onclick = () => { if (sim.buyUpgrade(b.dataset.k)) { A.play('buy'); draw(); onChange && onChange(b.dataset.k); } });
