@@ -1,0 +1,15 @@
+{
+  "name": "store-duel-v2",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "bots": "node tools/bots.mjs",
+    "play": "node tools/play_test.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "subset-font": "^2.10.0",
+    "three": "0.170.0"
+  }
+}
