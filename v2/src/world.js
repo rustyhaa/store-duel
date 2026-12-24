@@ -51,14 +51,23 @@ const FIX = {   // 단마다 [높이, 앞뒤]. 아래 단이 앞으로 나와 �
   cooler: { rows: [[1.42, -.16], [.86, -.02], [.3, .12]], cols: 4 },
   open: { rows: [[1.24, -.24], [.8, -.02], [.4, .2]], cols: 4 },
   gondola: { rows: [[1.0, -.2], [.62, .02], [.22, .22]], cols: 4 },
-  chest: { rows: [[.66, -.25], [.66, 0], [.66, .25]], cols: 4 },
+  low: { rows: [[.76, -.2], [.48, .02], [.2, .22]], cols: 4 },   // 앞줄은 낮게: 뒷줄 아래 단이 가려지지 않게
+  chest: { rows: [[.65, .02], [.65, -.15], [.65, -.32]], cols: 4 },
   stand: { rows: [[.1, -.18], [.1, 0], [.1, .18]], cols: 4 }
 };
 const TURN = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -Math.PI / 2);
 const turn = (b, x, y, z) => { const c = Math.cos(b.th), n = Math.sin(b.th); return [b.x + x * c + z * n, y, b.z - x * n + z * c]; };   // 매대 기준 자리 → 매장 자리
-export function slotPos(id, k) {   // k번째 상품의 자리
-  const b = L.bays[id], f = FIX[b.kind], r = Math.floor(k / f.cols), c = k % f.cols, sp = b.kind === 'chest' ? .44 : b.kind === 'stand' ? .18 : (b.w - .16) / f.cols;
-return turn(b, (c - (f.cols - 1) / 2) * sp, f.rows[r][0], f.rows[r][1]);
+// 진열: 한 묶음을 여러 개로 그림(재고 계산과는 무관). 앞면부터, 모든 단에 고르게, 왼쪽부터 참.
+// c 가로 칸, l 앞뒤 겹(또는 쌓기), dz 겹 간격, dy 쌓는 높이, s 크기. 묶음당 개수 = 단 × c × l ÷ CAP
+const FACE = {
+  cola: { c: 6, l: 2, dz: .19, s: 1.02 }, coffee: { c: 6, l: 2, dz: .18, s: 1.12 }, beer: { c: 6, l: 2, dz: .19, s: 1.05 },
+  milk: { c: 6, l: 2, dz: .19, s: 1.02 }, sand: { c: 4, l: 3, dz: .125, s: .88 }, rice: { c: 4, l: 3, dz: .12, s: .98 }, bento: { c: 4, l: 3, dy: .076, s: .82 },
+  snack: { c: 8, l: 2, dz: .13, s: .8 }, ramen: { c: 8, l: 1, s: .84 }, ice: { c: 8, l: 1, s: .95 }, umb: { c: 4, l: 2, dz: .09, s: 1 }
+};
+const fixOf = b => FIX[b.low ? 'low' : b.kind], perPack = id => fixOf(L.bays[id]).rows.length * FACE[id].c * FACE[id].l / CAP;
+export function slotPos(id, m) {   // m번째 상품의 자리
+  const b = L.bays[id], f = fixOf(b), F = FACE[id], R = f.rows.length, l = Math.floor(m / (R * F.c)), c = Math.floor(m % (R * F.c) / R), q = f.rows[m % R], sp = b.kind === 'stand' ? .16 : (b.w - (b.kind === 'chest' ? .24 : .14)) / F.c;
+  return turn(b, (c - (F.c - 1) / 2) * sp, q[0] + l * (F.dy || 0), q[1] + (F.dz ? ((F.l - 1) / 2 - l) * F.dz : 0));
 }
 
 export class World {
@@ -218,7 +227,7 @@ export class World {
     const g = this.fix = new THREE.Group(); this.store.add(g); this.bay = {}; this.hitM = [];
     const white = mat(0xe6e0d4, .5), dark = mat(0x3a3f49, .5), metal = mat(COL.steel, .35, .6), cold = this.em(0xd9f1ff, 1.5, .9), warm = this.em(0xfff0d0, 1.4, .8), inner = mat(0x59707f, .6), shelfM = mat(0xb98d5e, .7);
     for (const p of P) {
-      const b = L.bays[p.id], f = FIX[b.kind], e = new THREE.Group(); e.position.set(b.x, 0, b.z); e.rotation.y = b.th; g.add(e);
+      const b = L.bays[p.id], f = fixOf(b), GH = b.low ? 1.08 : 1.5, e = new THREE.Group(); e.position.set(b.x, 0, b.z); e.rotation.y = b.th; g.add(e);
       const { w, d } = b;
       if (b.kind === 'cooler') {
         e.add(mesh(boxG(w, 2.05, .08), inner, 0, 1.03, -d / 2 + .04), mesh(boxG(.05, 2.05, d - .1), dark, -w / 2 + .02, 1.03, 0), mesh(boxG(.05, 2.05, d - .1), dark, w / 2 - .02, 1.03, 0), mesh(rbox(w, .3, d - .06, .03), dark, 0, 2.18, 0), mesh(boxG(w - .1, .06, .02), cold, 0, 2.1, d / 2 - .05, { cast: false }), mesh(boxG(w, .2, d - .1), dark, 0, .1, 0));
@@ -228,15 +237,15 @@ export class World {
         e.add(mesh(boxG(w - .02, 2.05, .08), inner, 0, 1.03, -d / 2 + .04), mesh(rbox(w - .01, .22, .46, .03), white, 0, 2.1, -.22), mesh(boxG(w - .2, .04, .04), warm, 0, 1.98, -.02, { cast: false }), mesh(rbox(w - .02, .3, d, .04), white, 0, .15, 0), mesh(boxG(w - .02, .05, .03), mat(COL.green, .5), 0, .24, d / 2 + .01, { cast: false }));
         for (const x of p.id === 'milk' ? [-1] : p.id === 'bento' ? [1] : []) e.add(mesh(boxG(.04, 1.75, .6), this.glass, x * (w / 2 - .03), 1.1, -.16, { cast: false, recv: false }), mesh(boxG(.05, 1.8, .05), white, x * (w / 2 - .03), 1.1, .14)); for (const r of f.rows) e.add(mesh(boxG(w - .1, .03, .36), metal, 0, r[0] - .02, r[1]), mesh(boxG(w - .1, .07, .015), white, 0, r[0] - .015, r[1] + .185, { cast: false }));
       } else if (b.kind === 'gondola') {
-        e.add(mesh(rbox(w, .18, d, .03), dark, 0, .09, 0), mesh(boxG(w, 1.5, .06), shelfM, 0, .75, -.36), mesh(boxG(w, .05, .12), mat(COL.green, .6), 0, 1.5, -.36)); for (const x of [-1, 1]) e.add(mesh(boxG(.04, 1.45, .1), white, x * (w / 2 - .02), .74, -.33)); for (const r of f.rows) e.add(mesh(boxG(w - .04, .035, .34), shelfM, 0, r[0] - .02, r[1] - .02), mesh(boxG(w - .04, .07, .015), white, 0, r[0] - .02, r[1] + .155, { cast: false }));
+        e.add(mesh(rbox(w, .18, d, .03), dark, 0, .09, 0), mesh(boxG(w, GH, .06), shelfM, 0, GH / 2, -.36), mesh(boxG(w, .05, .12), mat(COL.green, .6), 0, GH, -.36)); for (const x of [-1, 1]) e.add(mesh(boxG(.04, GH - .05, .1), white, x * (w / 2 - .02), GH / 2, -.33)); for (const r of f.rows) e.add(mesh(boxG(w - .04, .035, .34), shelfM, 0, r[0] - .02, r[1] - .02), mesh(boxG(w - .04, .07, .015), white, 0, r[0] - .02, r[1] + .155, { cast: false }));
       } else if (b.kind === 'chest') {
         e.add(mesh(rbox(w, .48, d, .08), white, 0, .26, 0)); for (const x of [-1, 1]) e.add(mesh(rbox(.08, .46, d, .03), white, x * (w / 2 - .04), .62, 0)); for (const z of [-1, 1]) e.add(mesh(rbox(w, .46, .08, .03), white, 0, .62, z * (d / 2 - .04))); e.add(mesh(boxG(w - .1, .02, d - .1), this.em(0xc9ecff, 1.0, .5), 0, .63, 0, { cast: false }), mesh(boxG(w - .3, .08, .015), mat(0x7cc3e6, .5), 0, .6, d / 2 + .01, { cast: false }));
         e.add(mesh(boxG(w * .5, .015, d - .06), this.glass, -w * .24, .87, 0, { cast: false, recv: false }));
       } else { e.add(mesh(rbox(w, .1, d, .03), dark, 0, .05, 0)); for (const x of [-1, 1]) for (const z of [-1, 1]) e.add(mesh(cyl(.02, .02, .55, 8), metal, x * (w / 2 - .05), .3, z * (d / 2 - .05))); for (const y of [.32, .55]) for (const z of [-1, 1]) e.add(mesh(boxG(w - .08, .02, .02), metal, 0, y, z * (d / 2 - .05))); for (const y of [.32, .55]) for (const x of [-1, 1]) e.add(mesh(boxG(.02, .02, d - .08), metal, x * (w / 2 - .05), y, 0)); }
-      const k = sku(p.id), im = new THREE.InstancedMesh(k.geo, k.mat, CAP); im.castShadow = this.q !== 'low'; im.receiveShadow = true; im.frustumCulled = false; g.add(im);
+      const k = sku(p.id), im = new THREE.InstancedMesh(k.geo, k.mat, CAP * perPack(p.id)); im.castShadow = this.q !== 'low'; im.receiveShadow = true; im.frustumCulled = false; g.add(im);
       const ring = new THREE.Mesh(new THREE.PlaneGeometry(w - .1, .5), new THREE.MeshBasicMaterial({ color: COL.red, transparent: true, opacity: 0, depthWrite: false })); ring.rotation.set(-Math.PI / 2, 0, b.th); ring.position.set(...turn(b, 0, .02, d / 2 + .34)); g.add(ring);
-      const h = mesh(boxG(w - .02, b.kind === 'chest' ? 1 : b.kind === 'stand' ? 1.1 : b.kind === 'gondola' ? 1.5 : 2.2, d + (b.kind === 'chest' || b.kind === 'stand' ? .3 : 0)), new THREE.MeshBasicMaterial({ visible: false }), 0, 0, 0, { cast: false, recv: false }); h.position.set(...turn(b, 0, b.kind === 'chest' ? .5 : b.kind === 'stand' ? .55 : b.kind === 'gondola' ? .75 : 1.1, b.kind === 'chest' || b.kind === 'stand' ? .15 : 0)); h.rotation.y = b.th; h.userData.bay = p.i; g.add(h); this.hitM.push(h);
-      this.bay[p.id] = { im, n: -1, sc: new Float32Array(CAP), ring, tag: null, top: b.kind === 'chest' ? 1.15 : b.kind === 'stand' ? 1.25 : b.kind === 'gondola' ? 1.75 : 2.45 };
+      const h = mesh(boxG(w - .02, b.kind === 'chest' ? 1 : b.kind === 'stand' ? 1.1 : b.kind === 'gondola' ? GH : 2.2, d + (b.kind === 'chest' || b.kind === 'stand' ? .3 : 0)), new THREE.MeshBasicMaterial({ visible: false }), 0, 0, 0, { cast: false, recv: false }); h.position.set(...turn(b, 0, b.kind === 'chest' ? .5 : b.kind === 'stand' ? .55 : b.kind === 'gondola' ? GH / 2 : 1.1, b.kind === 'chest' || b.kind === 'stand' ? .15 : 0)); h.rotation.y = b.th; h.userData.bay = p.i; g.add(h); this.hitM.push(h);
+      this.bay[p.id] = { im, n: -1, sc: new Float32Array(CAP), ring, tag: null, top: b.kind === 'chest' ? 1.15 : b.kind === 'stand' ? 1.25 : b.kind === 'gondola' ? GH + .25 : 2.45 };
       // 할인 스티커
       const st = mesh(new THREE.CircleGeometry(.2, 24), new THREE.MeshBasicMaterial({ map: this.dT || (this.dT = canvasTex(128, 128, (x) => { x.fillStyle = '#f6c445'; x.fillRect(0, 0, 128, 128); x.fillStyle = '#2b2a30'; x.font = '700 46px Pretendard'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('30%', 64, 68); })) }), 0, 0, 0, { cast: false }); st.position.set(...turn(b, w / 2 - .25, 1.95, .3)); st.rotation.y = b.th; st.visible = false; g.add(st); this.bay[p.id].disc = st;
     }
@@ -327,7 +336,12 @@ export class World {
     while (k.n < k.list.length && k.t > 1.5 + k.n * .16) { const i = k.list[k.n++], b = this.backBox[i]; this.flyBox(P[i].id, V(-1.2, 1, 8), b.position.clone(), .85); setTimeout(() => { b.userData.ok = true; }, 850); } if (k.t > 7.5) { this.tk = null; this.truck.position.x = -40; } }
   setCount(id, n, dt) {
     const b = this.bay[id], im = b.im, b0 = L.bays[id], kind = b0.kind, d = this.dm || (this.dm = new THREE.Object3D()); let dirty = b.n !== n; for (let k = 0; k < CAP; k++) { const t = k < n ? 1 : 0; if (Math.abs(b.sc[k] - t) > .01) { b.sc[k] += (t - b.sc[k]) * Math.min(1, dt * 14); dirty = true; } }
-    if (!dirty) return; b.n = n; for (let k = 0; k < CAP; k++) { const q = slotPos(id, k), v = b.sc[k] < .02 ? 0 : b.sc[k], pop = v < .99 && k < n ? 1 + Math.sin(v * Math.PI) * .35 : 1; d.position.set(q[0], q[1] + (k < n ? (1 - v) * .25 : 0), q[2]); d.rotation.set(kind === 'chest' ? -1.15 : id === 'bento' ? .22 : 0, ['cola', 'coffee', 'beer', 'ramen'].includes(id) ? 1.57 : id === 'umb' ? k : 0, kind === 'stand' ? Math.sin(k * 5) * .08 : 0); if (b0.face === 'w') d.quaternion.premultiply(TURN); d.scale.setScalar(Math.max(.0001, v * pop * (kind === 'chest' ? 1.3 : kind === 'stand' ? 1 : 1.22))); d.updateMatrix(); im.setMatrixAt(k, d.matrix); } im.instanceMatrix.needsUpdate = true;
+    if (!dirty) return; b.n = n; const F = FACE[id], per = perPack(id), can = ['cola', 'coffee', 'beer', 'ramen'].includes(id);
+    for (let k = 0; k < CAP; k++) {
+      const v = b.sc[k] < .02 ? 0 : b.sc[k], pop = v < .99 && k < n ? 1 + Math.sin(v * Math.PI) * .25 : 1;
+      for (let j = 0; j < per; j++) { const m = k * per + j, q = slotPos(id, m), wob = ((m * 7919) % 13 - 6) / 6;   // 사람이 놓은 것처럼 아주 조금씩 틀어짐
+        d.position.set(q[0], q[1] + (k < n ? (1 - v) * .25 : 0), q[2]); d.rotation.set(kind === 'chest' ? -1.15 : id === 'bento' ? .12 : 0, (can ? 1.57 : id === 'umb' ? m : 0) + wob * .05, kind === 'stand' ? wob * .06 : 0); if (b0.face === 'w') d.quaternion.premultiply(TURN); d.scale.setScalar(Math.max(.0001, v * pop * F.s)); d.updateMatrix(); im.setMatrixAt(m, d.matrix); }
+    } im.instanceMatrix.needsUpdate = true;
   }
   place(g, o, dt) { g.position.x = o.x; g.position.z = o.z; g.position.y = o.z > 4.62 || o.x > 7.2 || o.x < X0 ? -.12 : 0; let d = o.dir - g.rotation.y; d = Math.atan2(Math.sin(d), Math.cos(d)); g.rotation.y += d * Math.min(1, dt * 12); }
   hold(g, items, box) {   // 손에 든 물건

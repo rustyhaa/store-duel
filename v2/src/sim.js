@@ -36,7 +36,7 @@ export const AREAS = {
   office: { name: '오피스', line: '점심 한 시간에 하루가 걸려요. 도시락과 커피가 승부예요.',
     base: { cola: 4, coffee: 7, beer: 2, milk: 2, bento: 8, rice: 6, sand: 6, ramen: 3, snack: 3, ice: 2, umb: 0.6 },
     hours: [6, 9, 5, 3, 7, 13, 8, 3, 3, 4, 4, 5, 4, 2, 1] },
-  campus: { name: '대학가', line: '늦게까지 북적여요. 컵라면과 맥주가 빨리 비어요.',
+  campus: { name: '대학가', line: '늦게까지 북적여요. 길 건너 AI도 여기서 제일 세요.', fans: 0.06,
     base: { cola: 5, coffee: 4, beer: 6, milk: 3, bento: 6, rice: 7, sand: 4, ramen: 7, snack: 5, ice: 4, umb: 0.6 },
     hours: [2, 4, 4, 4, 6, 8, 6, 4, 4, 4, 5, 7, 8, 9, 8] }
 };
@@ -78,8 +78,8 @@ export const LAYOUT = {
     sand:   { x: 6.5, z: -1.0, w: 1.35, d: 0.95, kind: 'open', face: 'w' },
     rice:   { x: 6.5, z: 0.35, w: 1.35, d: 0.95, kind: 'open', face: 'w' },
     bento:  { x: 6.5, z: 1.7, w: 1.35, d: 0.95, kind: 'open', face: 'w' },
-    snack:  { x: 3.65, z: -0.4, w: 2.1, d: 0.7, kind: 'gondola', face: 's' },
-    ramen:  { x: 3.65, z: 1.4, w: 2.1, d: 0.7, kind: 'gondola', face: 's' },
+    snack:  { x: 3.65, z: -0.55, w: 2.1, d: 0.7, kind: 'gondola', face: 's' },
+    ramen:  { x: 3.65, z: 1.45, w: 2.1, d: 0.7, kind: 'gondola', low: true, face: 's' },
     ice:    { x: 5.6, z: 3.85, w: 1.8, d: 0.9, kind: 'chest', face: 'n' },
     umb:    { x: 3.85, z: 4.05, w: 0.7, d: 0.6, kind: 'stand', face: 'n' }
   },
@@ -268,6 +268,8 @@ export class Sim {
       if (Object.keys(want).length) this.arr.push({ t: Math.min(t, CLOSE - 25), want: Object.entries(want).map(([i, q]) => ({ i: +i, q })), look: Math.floor(r() * 1000) });
     });
     this.rivalArr = this.arr.map(a => ({ t: a.t + 5, want: a.want.map(w => ({ ...w })) }));
+    // 대학가에는 AI 가게만 가는 단골이 조금 더 있음(가장 어려운 상권)
+    if (A.fans) { const r = rng(this.seed + ':f' + this.day), more = this.rivalArr.filter(() => r() < A.fans).map(a => ({ t: a.t + 9, want: a.want.map(w => ({ ...w })) })); this.rivalArr = this.rivalArr.concat(more).sort((x, y) => x.t - y.t); }
     // 평판과 간판: 손님이 늘거나 줄어듦
     const f = (this.rating - 3.5) * 0.09 + (this.up.sign ? 0.16 : 0), extra = Math.round(n * f);
     if (extra > 0) for (let k = 0; k < extra; k++) { const src = this.arr[Math.floor(r() * this.arr.length)]; this.arr.push({ t: Math.min(CLOSE - 30, OPEN + 60 + r() * 13 * 60), want: src.want.slice(0, 2).map(w => ({ i: w.i, q: 1 })), look: Math.floor(r() * 1000) }); }
