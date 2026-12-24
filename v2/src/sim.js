@@ -64,32 +64,36 @@ export const UPGRADES = {
 };
 
 // ---------- 매장 배치 ----------
+// 실제 편의점처럼: 문 옆 계산대 → 계산대 바로 뒤 창고 → 안쪽 벽 음료 냉장고 → 옆벽 신선식품 → 창가 아이스크림.
+// 손님은 문에서 오른쪽으로 한 바퀴 돌아 계산대로 나오고, 점장은 창고·계산대·진열대 사이를 짧게 오감.
+// face: 매대가 보는 쪽. s = 앞창(+z), w = 매장 안쪽(-x), n = 뒤쪽(-z)
 export const LAYOUT = {
-  x0: -7, x1: 7, z0: -4.5, z1: 4.5,
-  door: { x: 3.4, z: 4.5 },
-  // face: 손님이 서는 앞쪽. 모두 +z(카메라 쪽)를 봄
+  x0: -3.4, x1: 7, z0: -3.1, z1: 4.5,
+  door: { x: 2.0, z: 4.5 },
   bays: {
-    cola:   { x: -3.2, z: -4.0, w: 1.35, d: 0.9, kind: 'cooler' },
-    coffee: { x: -1.85, z: -4.0, w: 1.35, d: 0.9, kind: 'cooler' },
-    beer:   { x: -0.5, z: -4.0, w: 1.35, d: 0.9, kind: 'cooler' },
-    milk:   { x: 0.85, z: -4.0, w: 1.35, d: 0.9, kind: 'cooler' },
-    bento:  { x: 2.6, z: -4.0, w: 1.7, d: 0.95, kind: 'open' },
-    rice:   { x: 4.3, z: -4.0, w: 1.7, d: 0.95, kind: 'open' },
-    sand:   { x: 6.0, z: -4.0, w: 1.7, d: 0.95, kind: 'open' },
-    ramen:  { x: -1.3, z: -0.9, w: 1.7, d: 0.8, kind: 'gondola' },
-    snack:  { x: 0.4, z: -0.9, w: 1.7, d: 0.8, kind: 'gondola' },
-    ice:    { x: 4.4, z: -0.8, w: 2.3, d: 1.0, kind: 'chest' },
-    umb:    { x: 5.9, z: 3.3, w: 0.9, d: 0.7, kind: 'stand' }
+    coffee: { x: 0.3, z: -2.65, w: 1.55, d: 0.9, kind: 'cooler', face: 's' },
+    cola:   { x: 1.85, z: -2.65, w: 1.55, d: 0.9, kind: 'cooler', face: 's' },
+    beer:   { x: 3.4, z: -2.65, w: 1.55, d: 0.9, kind: 'cooler', face: 's' },
+    milk:   { x: 6.5, z: -2.35, w: 1.35, d: 0.95, kind: 'open', face: 'w' },
+    sand:   { x: 6.5, z: -1.0, w: 1.35, d: 0.95, kind: 'open', face: 'w' },
+    rice:   { x: 6.5, z: 0.35, w: 1.35, d: 0.95, kind: 'open', face: 'w' },
+    bento:  { x: 6.5, z: 1.7, w: 1.35, d: 0.95, kind: 'open', face: 'w' },
+    ramen:  { x: 2.0, z: 0.25, w: 1.7, d: 0.8, kind: 'gondola', face: 's' },
+    snack:  { x: 3.7, z: 0.25, w: 1.7, d: 0.8, kind: 'gondola', face: 's' },
+    ice:    { x: 5.5, z: 3.85, w: 2.0, d: 0.9, kind: 'chest', face: 'n' },
+    umb:    { x: 3.6, z: 4.05, w: 0.8, d: 0.6, kind: 'stand', face: 'n' }
   },
-  back: { x0: -7, x1: -4.1, z0: -4.5, z1: -1.2, doorZ: -2.1, spot: { x: -5.3, z: -2.3 } },
-  counter: { x0: -6.0, x1: -2.8, z0: 1.3, z1: 2.1, staff: { x: -4.0, z: 0.8 }, alba: { x: -5.2, z: 0.8 }, pay: { x: -4.0, z: 2.6 } },
-  kiosk: { x: -1.6, z: 1.7, pay: { x: -1.6, z: 2.45 } },
-  queue: { x: -3.1, z: 2.75, dx: 0.85 }
+  back: { x0: -3.4, x1: -0.6, z1: -0.3, doorX: [-1.7, -0.7], doorZ: [-1.9, -0.8], spot: { x: -1.25, z: -1.6 } },
+  counter: { x0: -3.0, x1: -0.1, z0: 1.3, z1: 2.1, staff: { x: -1.1, z: 0.8 }, alba: { x: -2.3, z: 0.8 }, pay: { x: -1.1, z: 2.6 } },
+  kiosk: { x: 0.3, z: 1.75, pay: { x: 0.3, z: 2.45 } },
+  micro: { x: 4.75, z: -2.8, w: 0.9, d: 0.6 },   // 전자레인지대(장식)
+  queue: { x: -0.2, z: 2.95, dx: 0.85 }
 };
+const FACE = { s: [0, 1, 0], w: [-1, 0, -Math.PI / 2], n: [0, -1, Math.PI] };
 for (const p of P) {
-  const b = LAYOUT.bays[p.id];
-  b.stand = { x: b.x, z: b.z + b.d / 2 + 0.45 };
-  b.work = { x: b.x + 0.3, z: b.z + b.d / 2 + 0.42 };
+  const b = LAYOUT.bays[p.id], [fx, fz, th] = FACE[b.face]; b.fx = fx; b.fz = fz; b.th = th; b.look = th + Math.PI;   // look: 매대를 마주 보는 방향
+  const side = b.face === 'w' ? [0, 1] : [1, 0], at = (o, k) => ({ x: b.x + fx * (b.d / 2 + o) + side[0] * k, z: b.z + fz * (b.d / 2 + o) + side[1] * k });
+  b.stand = at(0.45, 0); b.work = at(0.42, 0.3); b.side = side;
 }
 
 // ---------- 난수 ----------
@@ -105,15 +109,15 @@ const CELL = 0.5, GX = 28, GZ = 18;
 let grid = null, gridKiosk = null;
 function buildGrid(kiosk) {
   const g = new Uint8Array(GX * GZ), L = LAYOUT, R = [];
-  for (const k in L.bays) { const b = L.bays[k]; R.push([b.x - b.w / 2, b.z - b.d / 2, b.x + b.w / 2, b.z + b.d / 2]); }
+  for (const k in L.bays) { const b = L.bays[k]; const w = b.face === 'w' ? b.d : b.w, d = b.face === 'w' ? b.w : b.d; R.push([b.x - w / 2, b.z - d / 2, b.x + w / 2, b.z + d / 2]); }
   R.push([L.counter.x0, L.counter.z0, L.counter.x1, L.counter.z1]);
-  R.push([-4.3, -4.5, -4.0, -2.7]);                 // 창고 칸막이(문은 z -2.7 ~ -1.5)
-  R.push([-7, -1.4, -4.0, -1.1]);
-  R.push([-7, -4.5, -4.4, -3.4]);                   // 창고 선반
+  const B = L.back, M = L.micro;
+  R.push([B.x1 - 0.05, L.z0, B.x1 + 0.05, B.doorZ[0]], [B.x1 - 0.05, B.doorZ[1], B.x1 + 0.05, B.z1], [B.x0, B.z1 - 0.05, B.doorX[0], B.z1 + 0.05]);   // 창고 칸막이. 문은 둘: 계산대 쪽, 냉장고 통로 쪽
+  R.push([B.x0, L.z0, B.x1, L.z0 + 0.65], [M.x - M.w / 2, M.z - M.d / 2, M.x + M.w / 2, M.z + M.d / 2]);
   if (kiosk) R.push([L.kiosk.x - 0.3, L.kiosk.z - 0.3, L.kiosk.x + 0.3, L.kiosk.z + 0.25]);
   for (let j = 0; j < GZ; j++) for (let i = 0; i < GX; i++) {
     const x = -7 + (i + 0.5) * CELL, z = -4.5 + (j + 0.5) * CELL;
-    if (R.some(r => x > r[0] - 0.12 && x < r[2] + 0.12 && z > r[1] - 0.12 && z < r[3] + 0.12)) g[j * GX + i] = 1;
+    if (x < L.x0 || z < L.z0 || R.some(r => x > r[0] - 0.12 && x < r[2] + 0.12 && z > r[1] - 0.12 && z < r[3] + 0.12)) g[j * GX + i] = 1;
   }
   return g;
 }
@@ -326,7 +330,7 @@ export class Sim {
   tapCounter() { const m = this.manager; if (m.cur && m.cur.type === 'counter') return 'busy'; this.stopCur(true); m.cur = { type: 'counter' }; m.path = route(m, LAYOUT.counter.staff, this.up.kiosk); return 'counter'; }
   tapFloor(x, z) {
     const m = this.manager; this.stopCur(); m.tasks = [];
-    const g = gridOf(this.up.kiosk); x = Math.max(-6.7, Math.min(6.7, x)); z = Math.max(-4.2, Math.min(4.2, z));
+    const g = gridOf(this.up.kiosk); x = Math.max(LAYOUT.x0 + .3, Math.min(LAYOUT.x1 - .3, x)); z = Math.max(LAYOUT.z0 + .3, Math.min(LAYOUT.z1 - .3, z));
     const c = freeNear(cj(z) * GX + ci(x), g); const q = g[cj(z) * GX + ci(x)] ? { x: -7 + ((c % GX) + 0.5) * CELL, z: -4.5 + (((c / GX) | 0) + 0.5) * CELL } : { x, z };
     m.cur = { type: 'move' }; m.path = route(m, q, this.up.kiosk); return q;
   }
@@ -380,7 +384,7 @@ export class Sim {
         return;
       }
     }
-    const arrived = step(m, 4.7, dt), c = m.cur;
+    const arrived = step(m, 4.0, dt), c = m.cur;
     if (c.type === 'move') { if (arrived) { m.cur = null; m.idle = 0; } return; }
     if (c.type === 'counter') {
       if (!arrived) return; m.state = 'counter'; m.dir = 0;
@@ -404,7 +408,7 @@ export class Sim {
       this.emit('load', { i: c.i }); c.stage = 'toShelf'; m.path = route(m, bay.work, this.up.kiosk); return;
     }
     if (c.stage === 'toShelf') {
-      m.state = 'fill'; m.dir = Math.PI; m.timer += dt;
+      m.state = 'fill'; m.dir = bay.look; m.timer += dt;
       while (m.timer > 0.13) {
         m.timer -= 0.13; const k = m.carry.findIndex(g => g.i === c.i);
         if (k < 0 || v.shelf.length >= CAP) { m.cur = null; m.timer = 0; m.idle = 0; this.emit('filled', { i: c.i }); return; }
@@ -413,7 +417,7 @@ export class Sim {
       return;
     }
     if (c.stage === 'toCount') {
-      m.state = 'count'; m.dir = Math.PI; m.timer += dt; c.prog = Math.min(1, m.timer / 1.8); if (m.timer < 1.8) return;
+      m.state = 'count'; m.dir = bay.look; m.timer += dt; c.prog = Math.min(1, m.timer / 1.8); if (m.timer < 1.8) return;
       const real = v.shelf.length + v.back.length + m.carry.filter(g => g.i === c.i).length, before = this.book(c.i);
       m.timer = 0; m.cur = null; m.idle = 0;
       if (before !== real) { v.ledger += real - before; v.ghost = 0; this.st.found.push({ i: c.i, before, real }); this.emit('found', { i: c.i, before, real }); }
@@ -425,7 +429,7 @@ export class Sim {
     const c = { id: this.nextId++, look: a.look, cross: !!a.cross, want: a.want.map(w => ({ ...w })), got: [], miss: 0, wait: 0, inside: true, state: 'shop', timer: 0, dir: Math.PI, moving: true, mood: 1,
       x: a.cross ? 12 : (r() < 0.5 ? -11 : 9.5), z: 6.1, path: [] };
     // 문에서 가까운 매대부터 돎
-    let at = L.door; const o = []; while (c.want.length) { c.want.sort((p, q) => Math.hypot(L.bays[P[p.i].id].x - at.x, L.bays[P[p.i].id].z - at.z) - Math.hypot(L.bays[P[q.i].id].x - at.x, L.bays[P[q.i].id].z - at.z)); const w = c.want.shift(); o.push(w); at = L.bays[P[w.i].id]; }
+    let at = L.door; const o = [], far = w => { const b = L.bays[P[w.i].id].stand; return Math.hypot(b.x - at.x, b.z - at.z); }; while (c.want.length) { c.want.sort((p, q) => far(p) - far(q)); const w = c.want.shift(); o.push(w); at = L.bays[P[w.i].id].stand; }
     c.want = o; c.total = o.length;
     c.path = [{ x: L.door.x, z: 6.1 }, { x: L.door.x, z: 4.0 }]; c.enter = true;
     this.st.cust++; if (c.cross) { this.st.crossIn++; this.emit('crossIn', { id: c.id, i: o[0].i }); }
@@ -438,7 +442,7 @@ export class Sim {
       if (c.state === 'gone') { if (c.z > 4.6) c.inside = false; if (at) this.customers.splice(k, 1); continue; }
       if (c.enter) { if (!at) continue; c.enter = false; this.emit('enter', { id: c.id, cross: c.cross }); this.nextStop(c); continue; }
       if (c.state === 'shop' && at) {
-        c.dir = Math.PI; c.timer += dt; if (c.timer < 0.55) continue; c.timer = 0; this.pick(c);
+        c.dir = L.bays[P[c.want[0].i].id].look; c.timer += dt; if (c.timer < 0.55) continue; c.timer = 0; this.pick(c);
       } else if (c.state === 'queue') {
         const qi = this.queue.indexOf(c), q = { x: L.queue.x + qi * L.queue.dx, z: L.queue.z };
         if (!near(c, q, 0.06) && at) c.path = [q]; if (at) c.dir = -Math.PI / 2;
@@ -448,7 +452,7 @@ export class Sim {
     }
   }
   nextStop(c) {
-    if (c.want.length) { const b = LAYOUT.bays[P[c.want[0].i].id]; c.path = route(c, { x: b.stand.x - 0.25 + (c.id % 3) * 0.12, z: b.stand.z + (c.id % 2) * 0.12 }, this.up.kiosk); c.state = 'shop'; c.timer = 0; return; }
+    if (c.want.length) { const b = LAYOUT.bays[P[c.want[0].i].id], k = (c.id % 3) * 0.12 - 0.25, o = (c.id % 2) * 0.12; c.path = route(c, { x: b.stand.x + b.side[0] * k + b.fx * o, z: b.stand.z + b.side[1] * k + b.fz * o }, this.up.kiosk); c.state = 'shop'; c.timer = 0; return; }
     if (!c.got.length) { this.walkOut(c, 'empty'); return; }
     this.queue.push(c); c.state = 'queue'; c.wait = 0; c.path = route(c, { x: LAYOUT.queue.x + (this.queue.length - 1) * LAYOUT.queue.dx, z: LAYOUT.queue.z }, this.up.kiosk);
   }

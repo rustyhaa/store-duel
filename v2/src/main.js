@@ -45,14 +45,14 @@ function events() {
       case 'enter': A.play('chime'); if (e.cross) hud.bubble(e.id, '건너편엔 없더라고요', 'cross', 2.8); break;
       case 'load': A.play('load'); break;
       case 'place': { A.play('place', e.n); break; }
-      case 'filled': { const b = L.bays[P[e.i].id]; world.burst(b.x, 1.3, b.z + .4, 0x9ff0c0, 8, 1.2); break; }
+      case 'filled': { const q = L.bays[P[e.i].id], b = { x: q.x + q.fx * .4, z: q.z + q.fz * .4 }; world.burst(b.x, 1.3, b.z + .4, 0x9ff0c0, 8, 1.2); break; }
       case 'miss': A.play('miss'); hud.bubble(e.id, e.sub != null ? `${P[e.i].name} 없네, ${P[e.sub].name} 살까` : `${P[e.i].name} 없네…`, 'bad'); if (e.back) hud.say(`${U.j(P[e.i].name, '은', '는')} 창고에 ${e.back}묶음 있어요. 매대를 누르면 채워요.`); break;
-      case 'scan': A.play('scan'); if (e.hit) { const b = L.bays[P[e.i].id]; A.play('hit'); world.burst(b.x, 1.6, b.z + .3, 0xf6c445, 22, 2.4); hud.pop('hit', `발주 적중! ${P[e.i].name} ${U.swon((P[e.i].price - P[e.i].cost) * 5)}`, b.x, 1.7, b.z + .3, 2.3); } break;
-      case 'paid': { const x = c ? c.x : -4; A.play('coin', e.combo); hud.bump(); hud.pop('', U.swon(e.sum), x, 1.6, 2.3); world.burst(x, 1.1, 1.8, 0xf6c445, 10, 1.6); if (e.combo >= 3) hud.pop('combo', `${e.combo}명 연속 만족`, x, 2.25, 2.3); if (e.combo && e.combo % 5 === 0) world.cheer = world.time + 1.2; break; }
-      case 'lost': A.play('lost'); world.shake = .5; hud.pop('lost', e.why === 'queue' ? '기다리다 갔어요' : '길 건너로 가요', c ? c.x : 3, 1.9, c ? c.z : 3, 2.1); break;
-      case 'found': { const b = L.bays[P[e.i].id]; learn('ghost'); A.play('found'); world.burst(b.x, 1.4, b.z + .4, 0xffffff, 26, 2.6); hud.found(P[e.i], e.before, e.real); break; }
+      case 'scan': A.play('scan'); if (e.hit) { const q = L.bays[P[e.i].id], b = { x: q.x + q.fx * .4, z: q.z + q.fz * .4 }; A.play('hit'); world.burst(b.x, 1.6, b.z + .3, 0xf6c445, 22, 2.4); hud.pop('hit', `발주 적중! ${P[e.i].name} ${U.swon((P[e.i].price - P[e.i].cost) * 5)}`, b.x, 1.7, b.z + .3, 2.3); } break;
+      case 'paid': { const x = c ? c.x : L.counter.pay.x; A.play('coin', e.combo); hud.bump(); hud.pop('', U.swon(e.sum), x, 1.6, 2.3); world.burst(x, 1.1, 1.8, 0xf6c445, 10, 1.6); if (e.combo >= 3) hud.pop('combo', `${e.combo}명 연속 만족`, x, 2.25, 2.3); if (e.combo && e.combo % 5 === 0) world.cheer = world.time + 1.2; break; }
+      case 'lost': A.play('lost'); world.shake = .5; hud.pop('lost', e.why === 'queue' ? '기다리다 갔어요' : '길 건너로 가요', c ? c.x : L.door.x, 1.9, c ? c.z : 3, 2.1); break;
+      case 'found': { const q = L.bays[P[e.i].id], b = { x: q.x + q.fx * .4, z: q.z + q.fz * .4 }; learn('ghost'); A.play('found'); world.burst(b.x, 1.4, b.z + .4, 0xffffff, 26, 2.6); hud.found(P[e.i], e.before, e.real); break; }
       case 'countOk': hud.bubble('m', `장부대로 ${e.real}묶음`); break;
-      case 'disc': { const b = L.bays[P[e.i].id]; A.play('buy'); world.burst(b.x, 1.7, b.z + .3, 0xf6c445, 14, 1.8); hud.say(`${P[e.i].name}에 30% 할인 스티커를 붙였어요.`); break; }
+      case 'disc': { const q = L.bays[P[e.i].id], b = { x: q.x + q.fx * .4, z: q.z + q.fz * .4 }; A.play('buy'); world.burst(b.x, 1.7, b.z + .3, 0xf6c445, 14, 1.8); hud.say(`${P[e.i].name}에 30% 할인 스티커를 붙였어요.`); break; }
       case 'alba': hud.say('알바가 계산을 도우러 왔어요.'); break;
       case 'close': A.play('bell'); hud.say('문을 닫았어요. 남은 손님까지 계산해요.'); break;
       case 'dayEnd': dayEnd(); return;
