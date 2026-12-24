@@ -18,7 +18,7 @@ for (let d = 0; d < 5; d++) {
   await p.evaluate(() => { for (let k = 0; k < 60; k++) __sd.tick(.05); }); check(await p.evaluate(() => __sd.scene) === 'night', `${d + 1}일째 밤 화면`); await p.waitForTimeout(650); await fit('발주');
   // 예보를 보고 추천을 고침: 실제 + 버튼
   const plus = await p.evaluate(() => { const s = __sd.sim, w = s.forecast[s.day]; return w.p < .6 ? [] : { rain: ['umb', 'umb', 'umb', 'ramen'], heat: ['ice', 'ice', 'cola', 'cola'], cold: ['coffee', 'coffee', 'ramen'] }[w.w] || []; });
-  if (d) { const up = p.locator('.up1[data-k=cart]'); if (await up.isEnabled() && await p.evaluate(() => __sd.sim.cash > 230000)) await up.click(); }
+  if (d) { const up = p.locator('.up1[data-k=cart]'); if (await up.isEnabled() && await p.evaluate(() => __sd.sim.cash > 230000)) { const gt = p.locator('.gt'), fold = await gt.isVisible(); if (fold) await gt.click(); await up.click(); if (!(await p.evaluate(() => __sd.sim.up.cart))) bad.push('카트를 눌렀는데 안 사짐'); if (fold) await gt.click(); } }
   for (const id of plus) { const i = await p.evaluate(id => __sd.P.findIndex(x => x.id === id), id); await p.locator('.row').nth(i).locator('.st button').nth(1).click(); }
   await shot(`${d + 1}a_night`); const cash0 = await p.evaluate(() => __sd.sim.cash); await click('.nf .go'); check(await p.evaluate(() => __sd.scene) === 'day', '발주 보내기');
   let snap = 0, taps = 0, missTap = 0, maxIn = 0;
