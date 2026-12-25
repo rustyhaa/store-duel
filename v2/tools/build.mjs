@@ -21,6 +21,9 @@ writeFileSync(path.join(V2, 'index.html'), `<!DOCTYPE html>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#14161d">
 <title>STORE DUEL · 모퉁이 편의점</title>
+<meta name="description" content="길 건너에 AI 편의점이 생겼어요. 닷새 동안 누가 더 남길까요?">
+<meta property="og:type" content="website"><meta property="og:title" content="STORE DUEL · 모퉁이 편의점"><meta property="og:description" content="길 건너에 AI 편의점이 생겼어요. 닷새 동안 누가 더 남길까요?"><meta property="og:url" content="https://rustyhaa.github.io/store-duel/"><meta property="og:image" content="https://rustyhaa.github.io/store-duel/v2/share.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,${encodeURIComponent(readFileSync(path.join(V2, 'src/icon.svg'), 'utf8').trim())}"><link rel="apple-touch-icon" href="icon.png"><link rel="manifest" href="app.webmanifest">
 <meta name="claude:search" content="편의점 점장이 되어 길 건너 AI 편의점과 닷새 동안 이익을 겨루는 3D 웹 게임. 밤에 날씨 예보를 보고 발주하고, 새벽에 들어온 물건을 매대에 채우고, 낮에 손님을 맞아 계산한다. 비 오는 밤거리와 매장을 위에서 내려다보는 경영 시뮬레이션. Convenience store tycoon game.">
 <!-- three.js (MIT, © three.js authors) · Pretendard (SIL OFL 1.1) -->
 <style>

@@ -9,8 +9,30 @@ export const COL = { green: 0x2fa866, greenD: 0x1c7a48, orange: 0xf0823a, orange
 const mats = {};
 export function mat(color, rough = 0.75, metal = 0, extra) {
   const k = color + ':' + rough + ':' + metal + (extra ? JSON.stringify(extra) : '');
-  return mats[k] || (mats[k] = new THREE.MeshStandardMaterial(Object.assign({ color, roughness: rough, metalness: metal }, extra)));
+  if (mats[k]) return mats[k]; const m = mats[k] = new THREE.MeshStandardMaterial(Object.assign({ color, roughness: rough, metalness: metal }, extra)); if (!extra) m.userData.flat = rough + ':' + metal; return m;
 }
+// 움직이지 않는 조각들을 재질별로 한 덩어리로 합침(그리기 명령을 줄여 폰에서도 부드럽게).
+// 단색 재질은 색을 꼭짓점에 옮겨 담아 거칠기가 같으면 색이 달라도 합쳐짐. keep에 든 것과 안 보이는 것은 그대로 둠
+const flats = {};
+export function bake(root, keep = []) {
+  const no = new Set(keep), B = new Map(), dead = []; root.updateMatrixWorld(true); const inv = root.matrixWorld.clone().invert(), M = new THREE.Matrix4();
+  const add = (o, m, from, count) => {
+    const g0 = o.geometry, fl = m.userData.flat, key = (fl ? 'f' + fl : m.uuid) + o.castShadow + o.receiveShadow; let b = B.get(key); if (!b) B.set(key, b = { m: fl ? flats[fl] || (flats[fl] = new THREE.MeshStandardMaterial({ roughness: m.roughness, metalness: m.metalness, vertexColors: true })) : m, c: o.castShadow, r: o.receiveShadow, g: [] });
+    const g = new THREE.BufferGeometry(), src = g0.index ? g0.index.array.subarray(from, from + count) : null, map = new Map(), idx = [], P0 = g0.attributes.position, N0 = g0.attributes.normal, U0 = g0.attributes.uv, pos = [], nor = [], uv = [], col = [];
+    for (let k = 0; k < count; k++) { const v = src ? src[k] : from + k; let n = map.get(v); if (n === undefined) { map.set(v, n = map.size); pos.push(P0.getX(v), P0.getY(v), P0.getZ(v)); nor.push(N0.getX(v), N0.getY(v), N0.getZ(v)); if (fl) col.push(m.color.r, m.color.g, m.color.b); else uv.push(U0 ? U0.getX(v) : 0, U0 ? U0.getY(v) : 0); } idx.push(n); }
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute(fl ? 'color' : 'uv', new THREE.Float32BufferAttribute(fl ? col : uv, fl ? 3 : 2)); g.setIndex(idx);
+    M.multiplyMatrices(inv, o.matrixWorld); g.applyMatrix4(M); b.g.push(g);
+  };
+  (function walk(o) {
+    if (no.has(o) || !o.visible) return; o.children.slice().forEach(walk);
+    if (o === root || !o.isMesh || o.isInstancedMesh || o.children.length) return; const A = Array.isArray(o.material) ? o.material : null; if (A ? A.some(m => !m.visible) : !o.material.visible) return;
+    const n = (o.geometry.index || o.geometry.attributes.position).count; if (A) o.geometry.groups.forEach(q => add(o, A[q.materialIndex], q.start, Math.min(q.count, n - q.start))); else add(o, o.material, 0, n); dead.push(o);
+  })(root);
+  dead.forEach(o => o.parent.remove(o));
+  for (const b of B.values()) { const g = b.g.length > 1 ? mergeGeometries(b.g) : b.g[0], e = new THREE.Mesh(g, b.m); g.userData.own = true; e.castShadow = b.c; e.receiveShadow = b.r; root.add(e); }
+  return root;
+}
+export function drop(g) { if (g.parent) g.parent.remove(g); g.traverse(o => { if (o.isMesh && o.geometry.userData.own) o.geometry.dispose(); }); }
 const geos = {};
 const G = (k, f) => geos[k] || (geos[k] = f());
 export const rbox = (w, h, d, r = 0.04, s = 2) => G(`rb${w},${h},${d},${r}`, () => new RoundedBoxGeometry(w, h, d, s, Math.min(r, w / 2, h / 2, d / 2)));
@@ -136,7 +158,9 @@ export function person(o) {
   const aL = limb(top, .055, .2, -.225, .7, hand, skin), aR = limb(top, .055, .2, .225, .7, hand, skin); aL.rotation.z = -.16; aR.rotation.z = .16;
   const lL = limb(bot, .072, .16, -.09, .32, shoeG(), shoe), lR = limb(bot, .072, .16, .09, .32, shoeG(), shoe);
   const hold = new THREE.Group(); hold.position.set(0, .56, .33); body.add(hold);
-  g.userData = { body, head, aL, aR, lL, lR, hold, torso, eyes, ph: Math.random() * 6, look: o };
+  const E = new THREE.Group(); E.position.set(0, -.015, 0); eyes.forEach(e => { e.position.y = 0; E.add(e); }); head.add(E);
+  [aL, aR, lL, lR, E].forEach(q => bake(q)); bake(head, [E]); bake(body, [head, aL, aR, lL, lR, hold]);
+  g.userData = { body, head, aL, aR, lL, lR, hold, eyes: E, ph: Math.random() * 6, look: o };
   return g;
 }
 function shoeG() { return G('shoe', () => { const s = new THREE.SphereGeometry(.08, 12, 8); s.scale(.9, .6, 1.35); return s; }); }
@@ -148,7 +172,7 @@ export function robot() {   // 길 건너 AI 점장
   g.add(mesh(cyl(.2, .27, .45), w, 0, .42, 0), mesh(cyl(.272, .272, .07), o, 0, .3, 0), mesh(rbox(.62, .46, .42, .15, 4), w, 0, .95, 0), mesh(rbox(.5, .3, .06, .06, 3), k, 0, .95, .2));
   const e = new THREE.MeshStandardMaterial({ color: 0, emissive: COL.orange, emissiveIntensity: 3 });
   g.add(mesh(sph(.045), e, -.11, .96, .235, { cast: false }), mesh(sph(.045), e, .11, .96, .235, { cast: false }), mesh(cyl(.012, .012, .2, 6), k, 0, 1.26, 0), mesh(sph(.045), e, 0, 1.38, 0, { cast: false }));
-  g.add(mesh(cap(.05, .2), w, -.33, .5, .02, { rz: -.25 }), mesh(cap(.05, .2), w, .33, .5, .02, { rz: .25 }), mesh(cyl(.24, .24, .1), k, 0, .1, 0)); return g;
+  g.add(mesh(cap(.05, .2), w, -.33, .5, .02, { rz: -.25 }), mesh(cap(.05, .2), w, .33, .5, .02, { rz: .25 }), mesh(cyl(.24, .24, .1), k, 0, .1, 0)); return bake(g);
 }
 export function animate(g, dt, s) {   // s: moving, pose('idle'|'fill'|'count'|'scan'|'carry'|'sad'|'happy'), speed
   const u = g.userData; u.ph += dt * (s.moving ? 11 * (s.speed || 1) : 2.4); const a = Math.sin(u.ph), k = 1 - Math.exp(-dt * 14);
@@ -160,10 +184,12 @@ export function animate(g, dt, s) {   // s: moving, pose('idle'|'fill'|'count'|'
   else if (s.pose === 'count') { l = -1.1; r = -1.3 + Math.sin(u.ph * 6) * .2; hx = .25; } else if (s.pose === 'scan') { l = -.9 + Math.sin(u.ph * 5) * .35; r = -.9 - Math.sin(u.ph * 5) * .35; hx = .12; }
   else if (s.pose === 'happy') { l = r = -2.7 + a * .3; u.body.position.y = Math.abs(Math.sin(u.ph * 3)) * .1; } else if (s.pose === 'sad') hx = .35;
   to(u.aL.rotation, 'x', l); to(u.aR.rotation, 'x', r); to(u.head.rotation, 'x', hx);
-  const bl = (u.ph * .4) % 3.2 < .09 ? .1 : 1; u.eyes[0].scale.y = u.eyes[1].scale.y = bl;
+  const bl = (u.ph * .4) % 3.2 < .09 ? .1 : 1; u.eyes.scale.y = bl;
 }
+const boxes = {};
 export function boxMesh(id, s = 1) {   // 상품 그림이 붙은 종이 상자
-  const g = new THREE.Group(); g.add(mesh(rbox(.46, .32, .36, .015), mat(COL.box, .9), 0, .16, 0)); g.add(mesh(boxG(.09, .005, .362), mat(0xe8d9bd, .6), 0, .322, 0, { cast: false }));
+  const o = boxes[id]; if (o) { const c = o.clone(); c.scale.setScalar(s); return c; }
+  const g = new THREE.Group(); g.add(mesh(rbox(.46, .32, .36, .015), mat(COL.box, .9), 0, .16, 0)); g.add(mesh(boxG(.09, .005, .362), mat(0xe8d9bd, .9), 0, .322, 0));
   if (id) { const l = new THREE.Mesh(G('lab', () => new THREE.PlaneGeometry(.2, .2)), new THREE.MeshStandardMaterial({ map: sku(id).map, roughness: .7 })); l.position.set(0, .165, .1815); g.add(l); const t = l.clone(); t.position.set(-.13, .3245, 0); t.rotation.x = -Math.PI / 2; t.scale.setScalar(.8); g.add(t); }
-  g.scale.setScalar(s); return g;
+  boxes[id] = bake(g); return boxMesh(id, s);
 }

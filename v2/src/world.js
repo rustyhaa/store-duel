@@ -9,7 +9,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { P, CAP, LAYOUT as L, OPEN } from './sim.js';
-import { COL, mat, mesh, rbox, boxG, cyl, sph, canvasTex, sku, person, animate, customerLook, MANAGER, ALBA, robot, boxMesh } from './art.js';
+import { COL, mat, mesh, rbox, boxG, cyl, sph, canvasTex, sku, person, animate, customerLook, MANAGER, ALBA, robot, boxMesh, bake, drop } from './art.js';
 
 const X0 = L.x0, X1 = L.x1, Z0 = L.z0, Z1 = L.z1, W = X1 - X0, D = Z1 - Z0, CX = (X0 + X1) / 2, CZ = (Z0 + Z1) / 2, DX = L.door.x;   // 매장 크기
 const V = (x, y, z) => new THREE.Vector3(x, y, z), lerp = (a, b, k) => a + (b - a) * k, clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
@@ -76,18 +76,26 @@ export class World {
     const r = this.r = new THREE.WebGLRenderer({ canvas, antialias: q === 'low', powerPreference: 'high-performance' });
     r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap; r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.02;
     const s = this.s = new THREE.Scene(); this.cam = new THREE.PerspectiveCamera(26, 1, .5, 160);
-    const pm = new THREE.PMREMGenerator(r); s.environment = pm.fromScene(new RoomEnvironment(), .04).texture; s.environmentIntensity = .35;
+    this.env(); s.environmentIntensity = .35;
     s.fog = new THREE.Fog(0xffffff, 40, 110);
-    this.buildLights(); this.buildSky(); this.buildStreet(); this.buildWet(); this.buildStore(); this.buildFixtures(); this.buildRival(); this.buildVehicles(); this.buildWeather(); this.buildFx();
+    this.buildLights(); this.buildSky(); this.buildStreet(); this.buildWet(); this.buildStore(); this.buildFixtures(); this.buildRival(); this.buildVehicles(); this.buildWeather(); this.buildFx(); this.bakeAll();
     this.people = new Map(); this.pass = [];
     this.manager = person(MANAGER); s.add(this.manager); this.albaM = person(ALBA); this.albaM.visible = false; s.add(this.albaM);
     this.camPos = V(-5, 2.4, 19); this.camAt = V(5, 2.2, 2); this.camFov = 34; this.zoom = 1; this.pan = V(0, 0, 0); this.shake = 0; this.lift = 0; this.liftT = 0;
     this.cam.position.copy(this.camPos); this.setQuality(q);
   }
+  bakeAll() {   // 다 지은 뒤 한 번만: 움직이는 것만 남기고 합침
+    const show = [this.kioskM, this.neon]; show.forEach(o => { o.visible = true; bake(o); }); this.doors.forEach(d => bake(d)); bake(this.gate); bake(this.roof); bake(this.cart); this.cars.forEach(c => bake(c.m)); bake(this.truck); this.leaves.forEach(t => bake(t));
+    // AI 가게 진열: 한 번에 그리고, 남은 수만큼만 보이게 함
+    { const N = this.rBox.length, im = this.rIm = new THREE.InstancedMesh(boxG(.17, .2, .16), new THREE.MeshStandardMaterial({ roughness: .6 }), N), at = this.rBox.map((b, k) => [b, k * 11 % N]).sort((a, b) => a[1] - b[1]); at.forEach(([b], k) => { b.updateMatrix(); im.setMatrixAt(k, b.matrix); im.setColorAt(k, b.material.color); this.rival.remove(b); }); im.receiveShadow = true; this.rival.add(im); }
+    const keep = Object.values(this.bay).flatMap(b => [b.im, b.ring, b.disc]); bake(this.store, [...show, ...this.doors, this.gate, ...this.backBox, ...keep]); show.forEach(o => { o.visible = false; }); bake(this.street, this.leaves); bake(this.rival, [this.bot, this.rIm]);
+    // 가까운 가게부터 그리고 거리·하늘은 나중에: 가려질 곳을 두 번 칠하지 않음
+    this.street.children.forEach(m => { m.renderOrder = 2; }); this.leaves.forEach(t => t.children.forEach(m => { m.renderOrder = 0; })); this.rival.children.forEach(m => { if (m.material && !m.material.transparent) m.renderOrder = 1; }); this.store.children.forEach(m => { if (m.material && m.material.map && !m.material.transparent) m.renderOrder = 1; }); this.skyE.renderOrder = 3;
+  }
   setQuality(q) {
     this.q = q; const r = this.r; this.sun.shadow.mapSize.setScalar(q === 'high' ? 2048 : 1024); if (this.sun.shadow.map) { this.sun.shadow.map.dispose(); this.sun.shadow.map = null; }
     this.lampLights.forEach((l, k) => { l.visible = q !== 'low' || k < 1; });
-    this.comp = null;
+    this.comp = null; this.s.environment = q === 'low' ? null : this.envT.texture;   // 가장 낮은 화질은 반사 대신 바탕빛을 올림(applyLight)
     if (q !== 'low') {
       const c = this.comp = new EffectComposer(r, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: q === 'high' ? 4 : 2 }));
       c.addPass(new RenderPass(this.s, this.cam));
@@ -96,8 +104,9 @@ export class World {
     }
     if (this.W) this.resize(this.W, this.H);
   }
+  env() { const pm = new THREE.PMREMGenerator(this.r); if (this.envT) this.envT.dispose(); this.envT = pm.fromScene(new RoomEnvironment(), .04); this.s.environment = this.q === 'low' ? null : this.envT.texture; pm.dispose(); }
   resize(w, h) {
-    this.W = w; this.H = h; const d = Math.min(window.devicePixelRatio || 1, this.q === 'high' ? 2 : this.q === 'mid' ? 1.5 : 1);
+    this.W = w; this.H = h; const d = Math.min(window.devicePixelRatio || 1, this.q === 'high' ? 2 : this.q === 'mid' ? 1.5 : 1) * (this.thin || 1);
     this.r.setPixelRatio(d); this.r.setSize(w, h, false); if (this.comp) { this.comp.setPixelRatio(d); this.comp.setSize(w, h); }
     this.cam.aspect = w / h; this.cam.updateProjectionMatrix();
   }
@@ -118,7 +127,7 @@ export class World {
       fragmentShader: `varying vec3 p; uniform vec3 a,b; uniform float n;
         float h(vec3 q){ return fract(sin(dot(q,vec3(12.98,78.23,37.7)))*43758.5); }
         void main(){ vec3 d=normalize(p); float k=smoothstep(-.02,.55,d.y); vec3 c=mix(b,a,k); vec3 g=floor(d*140.); float st=step(.9975,h(g))*n*smoothstep(.12,.4,d.y); c+=st*.9; gl_FragColor=vec4(c,1.); }` });
-    const m = new THREE.Mesh(new THREE.SphereGeometry(120, 32, 16), this.skyM); m.frustumCulled = false; this.s.add(m);
+    const m = new THREE.Mesh(new THREE.SphereGeometry(120, 32, 16), this.skyM); m.frustumCulled = false; this.s.add(m); this.skyE = m;
   }
   applyLight(dt) {
     const h = this.hour, t = TINT[this.w]; let i = 0; while (i < SKY.length - 2 && SKY[i + 1][0] <= h) i++;
@@ -128,7 +137,7 @@ export class World {
     const sun = this.sun; sun.color.copy(A[3]).lerp(B[3], k).multiply(wt); sun.intensity = lerp(A[4], B[4], k) * t[0]; const d = [0, 1, 2].map(j => lerp(A[5][j], B[5][j], k)); sun.position.set(1.5 + d[0] * 1.6, d[1] * 1.6, d[2] * 1.6);
     this.hemi.color.copy(top).lerp(new THREE.Color(1, 1, 1), .55); this.hemi.intensity = lerp(A[6], B[6], k) * t[1]; const n = Math.max(lerp(A[7], B[7], k), this.w === 'rain' ? .5 : this.w === 'cloud' ? .3 : 0); this.night = n;
     this.skyM.uniforms.n.value = clamp(n * 1.6 - .9);
-    this.s.environmentIntensity = lerp(.3, .1, n); this.shop.forEach(l => { l.intensity = lerp(.6, 7, n); }); this.lampLights.forEach(l => { l.intensity = 20 * clamp(n * 1.5 - .5); }); this.rivalL.intensity = lerp(0, 13, n);
+    this.s.environmentIntensity = lerp(.3, .1, n); if (this.q === 'low') this.hemi.intensity += lerp(.95, .5, n); this.shop.forEach(l => { l.intensity = lerp(.6, 7, n); }); this.lampLights.forEach(l => { l.intensity = 20 * clamp(n * 1.5 - .5); }); this.rivalL.intensity = lerp(0, 13, n);
     this.glow.forEach(e => { e[0].emissiveIntensity = lerp(e[2], e[1], n); }); this.streaks.forEach(m => { m.material.opacity = clamp(n * 1.5 - .5) * (this.w === 'rain' ? .5 : .22); });
     if (this.bloom) this.bloom.strength = lerp(.08, .3, n);
     const wet = this.w === 'rain' ? 1 : 0; this.wet = lerp(this.wet || 0, wet, Math.min(1, dt * 1.5)); this.wetM.visible = this.q !== 'low' && this.wet > .05; this.wetM.material.uniforms.k.value = this.wet * .85; this.wetM.material.uniforms.t.value = this.time; this.roadM.roughness = lerp(.92, .22, this.wet); this.walkM.roughness = lerp(.9, .38, this.wet); this.roadM.color.setHex(0x565861).lerp(new THREE.Color(0x33363f), this.wet); this.walkM.color.setHex(0xffffff).lerp(new THREE.Color(0xa7a9b2), this.wet);
@@ -157,7 +166,6 @@ export class World {
     const win = (seed, tone, lit) => { const paint = em => canvasTex(256, 512, (x, w, h) => { x.fillStyle = em ? '#000' : tone; x.fillRect(0, 0, w, h); let a = seed; for (let j = 0; j < 12; j++) for (let i = 0; i < 6; i++) { a = (a * 16807) % 2147483647; const on = a % 100 < lit; if (!em) { x.fillStyle = '#ffffff22'; x.fillRect(i * 42 + 6, j * 42 + 8, 32, 28); } x.fillStyle = em ? (on ? ['#ffd79a', '#ffe9c4', '#cfe2ff'][a % 3] : '#05060a') : '#5b6b7d'; x.fillRect(i * 42 + 8, j * 42 + 10, 28, 24); } }); const m = new THREE.MeshStandardMaterial({ map: paint(false), emissiveMap: paint(true), emissive: 0xffffff, emissiveIntensity: 0, roughness: .85 }); this.glow.push([m, .75, 0]); return m; };
     const tones = ['#cdbfae', '#b9b6b8', '#c9a892', '#a9b0ba', '#d6cdbd', '#b49c8c'], roof = mat(0x8d8a8c, .9);
     [[-14, -9, 7, 8, 6], [-6.5, -10.5, 6, 13, 6], [0, -11, 5.5, 9, 6], [6, -13, 5.5, 16, 6], [14.5, -9, 7, 10, 7], [22.5, -8, 7, 14, 7], [-22, -6, 8, 11, 8], [-15.5, 1, 6, 6, 6], [30, -4, 7, 9, 8], [23, 2, 5.5, 5, 6]].forEach((b, k) => { const m = win(97 + k * 991, tones[k % 6], 46), e = mesh(boxG(b[2], b[3], b[4]), [m, m, roof, roof, m, m], b[0], b[3] / 2 - .1, b[1], { recv: false }); g.add(e); g.add(mesh(boxG(1.4, .7, 1.2), roof, b[0] + 1, b[3] + .3, b[1])); });
-    for (let k = 0; k < 7; k++) { const m = win(777 + k * 313, tones[(k + 2) % 6], 40); g.add(mesh(boxG(8, 7 + (k * 5) % 9, 6), [m, m, roof, roof, m, m], -28 + k * 10, 3, 21, { cast: false })); }
   }
   buildWet() {   // 비 오는 날 길바닥에 거리가 비침. 한 프레임에 한 번만 그림
     const w = this.wetM = new Reflector(new THREE.PlaneGeometry(64, 13), { shader: WET, textureWidth: 960, textureHeight: 540, multisample: 0 }); w.rotation.x = -Math.PI / 2; w.position.set(3, -.095, 11.2); w.material.transparent = true; w.material.blending = THREE.AdditiveBlending; w.material.depthWrite = false; w.visible = false;
@@ -277,8 +285,8 @@ export class World {
       else if (q) { const dx = q[0] - p.x, dz = q[1] - p.z, d = Math.hypot(dx, dz); if (d < .1) v.k++; else { mv = true; const m = Math.min(d, 3.2 * dt); p.x += dx / d * m; p.z += dz / d * m; const t = Math.atan2(dx, dz) - v.g.rotation.y; v.g.rotation.y += Math.atan2(Math.sin(t), Math.cos(t)) * Math.min(1, dt * 10); } }
       p.y = p.z > 4.4 ? -.12 : 0; const u = v.g.userData.umb; u.visible = this.w === 'rain' && p.z > 4.6; animate(v.g, dt, { moving: mv, pose: v.k > 3 && !v.miss ? 'carry' : v.k > 3 ? 'sad' : 'idle' }); if (u.visible) v.g.userData.aR.rotation.x = -2.2;
     }
-    this.guest = this.guest.filter(v => { if (v.k < v.path.length) return true; this.s.remove(v.g); return false; });
-    if (s && this.mode === 'play') { const n = s.rivalInv.reduce((a, v) => a + v.lots.length, 0); if (n > (this.rMax || 0) || s.phase === 'prep') this.rMax = Math.max(1, n); const f = n / this.rMax, N = this.rBox.length; this.rBox.forEach((b, k) => { b.visible = (k * 11 % N) / N < f; }); } else this.rBox.forEach(b => { b.visible = true; });
+    this.guest = this.guest.filter(v => { if (v.k < v.path.length) return true; drop(v.g); return false; });
+    if (s && this.mode === 'play') { const n = s.rivalInv.reduce((a, v) => a + v.lots.length, 0); if (n > (this.rMax || 0) || s.phase === 'prep') this.rMax = Math.max(1, n); this.rIm.count = Math.ceil(n / this.rMax * this.rBox.length); } else this.rIm.count = this.rBox.length;
     this.botT -= dt; const on = this.botT > 0, b = this.bot; b.rotation.x = lerp(b.rotation.x, on && this.botMood < 0 ? .38 : 0, Math.min(1, dt * 8)); b.rotation.y = on ? lerp(b.rotation.y, 0, Math.min(1, dt * 8)) : Math.sin(this.time * .5) * .5; b.position.y = on && this.botMood > 0 ? Math.abs(Math.sin(this.time * 9)) * .14 : Math.abs(Math.sin(this.time * 2)) * .03;
   }
   // ---------- 차 ----------
@@ -309,6 +317,7 @@ export class World {
 
   // ---------- 효과 ----------
   buildFx() {
+    { const n = 130, im = this.conf = new THREE.InstancedMesh(new THREE.PlaneGeometry(.09, .05), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }), n), c = [0x37b873, 0xf6c445, 0xfffaf0, 0x9ff0c0].map(h => new THREE.Color(h)); this.cf = Array.from({ length: n }, (_, k) => { im.setColorAt(k, c[k % 4]); return [Math.random() * 9 - .5, Math.random() * 6, 5 + Math.random() * 4.5, .6 + Math.random() * .6, Math.random() * 6]; }); im.frustumCulled = false; im.visible = false; this.s.add(im); }
     this.parts = []; this.fly = []; const n = 160, g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3).fill(-99), 3)); g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3), 3)); this.pt = new THREE.Points(g, new THREE.PointsMaterial({ map: this.dot, size: .17, vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending })); this.pt.frustumCulled = false; this.s.add(this.pt); this.pn = 0;
     const m = new THREE.MeshBasicMaterial({ color: COL.green, transparent: true, opacity: .9, depthWrite: false }); this.mark = new THREE.Mesh(new THREE.RingGeometry(.24, .32, 32), m); this.mark.rotation.x = -Math.PI / 2; this.mark.position.y = .03; this.mark.visible = false; this.s.add(this.mark);
     this.trail = Array.from({ length: 26 }, () => { const e = new THREE.Mesh(new THREE.CircleGeometry(.055, 12), m); e.rotation.x = -Math.PI / 2; e.position.y = .025; e.visible = false; this.s.add(e); return e; });
@@ -321,7 +330,7 @@ export class World {
   }
 
   // ---------- 매 프레임 ----------
-  setSim(sim) { this.sim = sim; this.guest.forEach(v => this.s.remove(v.g)); this.guest = []; this.rMax = 0; for (const [, m] of this.people) this.s.remove(m); this.people.clear(); this.backBox.forEach(b => { b.visible = false; b.userData.s = 0; }); }
+  setSim(sim) { this.sim = sim; this.guest.forEach(v => drop(v.g)); this.guest = []; this.rMax = 0; for (const [, m] of this.people) drop(m); this.people.clear(); this.backBox.forEach(b => { b.visible = false; b.userData.s = 0; }); }
   setMode(m, o = {}) { this.mode = m; this.liftTo = m === 'play' ? 1 : 0; this.zoom = 1; this.pan.set(0, 0, 0); if (o.snap) this.snap = true; }
   storeCam() {
     const a = this.cam.aspect, tall = a < 1, fov = 26, az = -.58, el = tall ? .9 : .72, short = !tall && this.H < 500, w = tall ? 8.8 : 15, h = tall ? 12 : short ? 11.6 : 9.7; const t = Math.tan(fov * Math.PI / 360), d = Math.max(h / 2 / t, w / 2 / t / a) / this.zoom;
@@ -332,7 +341,7 @@ export class World {
     let c; const t = this.time, tall = this.cam.aspect < 1;
     if (this.mode === 'title') c = { fov: tall ? 60 : 34, at: V(tall ? 1.9 : 6, tall ? -4 : 2.1, 2), pos: V((tall ? 1.6 : -.5) + Math.sin(t * .12) * 1.6, 2.5 + Math.sin(t * .17) * .3, tall ? 21 : 22) };
     else if (this.mode === 'night') { const a = Math.sin(t * .08) * .1; c = tall ? { fov: 40, at: V(0, -1.2, 2), pos: V(-3 + a * 12, 3.4, 23) } : { fov: 32, at: V(5.6, 1.5, 2), pos: V(1 + a * 20, 3.1, 21) }; }
-    else if (this.mode === 'end') { const a = t * .05; c = { fov: 32, at: V(4, 1.8, 0), pos: V(Math.sin(a) * 6 + 2, 5.5, 25) }; }
+    else if (this.mode === 'end') { const a = Math.sin(t * .1), short = !tall && this.H < 500; c = tall ? { fov: 40, at: V(3.7, -.55, 5), pos: V(3 + a * .7, 1.5, 15) } : { fov: 30, at: V(short ? 6 : 5.1, short ? .75 : .85, 4), pos: V(4.6 + a * .9, 1.7, 15.6) }; }   // 가게 앞에 선 점장
     else c = this.storeCam();
     const k = this.snap ? 1 : 1 - Math.exp(-dt * (this.mode === 'play' ? 3.2 : 1.6)); this.snap = false; this.camPos.lerp(c.pos, k); this.camAt.lerp(c.at, k); this.camFov = lerp(this.camFov, c.fov, k);
     this.cam.position.copy(this.camPos); if (this.shake > .001) { this.cam.position.x += Math.sin(t * 60) * this.shake * .12; this.cam.position.y += Math.cos(t * 53) * this.shake * .12; this.shake *= Math.exp(-dt * 8); }
@@ -344,13 +353,19 @@ export class World {
     if (s) { if (this.mode === 'play') this.targetHour = s.t / 60; if (this.mode === 'play' || this.mode === 'night') this.w = s.weather[s.day] && this.mode === 'play' ? s.weather[s.day] : s.phase === 'night' ? 'sun' : this.w; }
     const dh = this.targetHour - this.hour; this.hour += this.mode === 'play' && Math.abs(dh) < 1 ? dh : dh * Math.min(1, dt * 2.2); this.applyLight(dt); this.tickWeather(dt);
     this.leaves.forEach((l, k) => { l.rotation.z = Math.sin(this.time * (this.w === 'rain' ? 1.8 : .9) + k) * .025; });
-    this.cars.forEach(c => { c.m.position.x += c.dir * c.v * dt; if (c.m.position.x * c.dir > 48) c.m.position.x = -48 * c.dir; });
+    this.cars.forEach(c => { c.m.position.x += c.dir * c.v * dt; if (c.m.position.x * c.dir > 48) c.m.position.x = -48 * c.dir; c.m.visible = this.mode === 'play' || c.dir < 0; });
     this.tickTruck(dt); if (s) this.sync(s, dt, simDt); else this.idleTitle(dt); this.tickPass(dt); this.tickFx(dt);
-    this.tickRival(dt, s); this.tickCam(dt);
+    this.stage(dt); this.tickRival(dt, s); this.tickCam(dt);
   }
   idleTitle(dt) { this.manager.position.set(3.9, 0, 5.4); this.manager.rotation.y = .5; animate(this.manager, dt, { pose: this.time % 7 < 1.6 ? 'happy' : 'idle' }); P.forEach(p => this.setCount(p.id, 11 - (p.i % 3), dt)); }
   tickTruck(dt) { const k = this.tk; if (!k) return; k.t += dt; const x = k.t < 1.4 ? lerp(-30, .5, 1 - Math.pow(1 - k.t / 1.4, 3)) : k.t < 4 ? .5 : .5 + Math.pow(k.t - 4, 2) * 9; this.truck.position.x = x; this.truck.position.y = -.12 + (k.t < 4 && k.t > 1.4 ? Math.abs(Math.sin(k.t * 8)) * .015 : 0);
     while (k.n < k.list.length && k.t > 1.5 + k.n * .16) { const i = k.list[k.n++], b = this.backBox[i]; this.flyBox(P[i].id, V(-1.2, 1, 8), b.position.clone(), .85); setTimeout(() => { b.userData.ok = true; }, 850); } if (k.t > 7.5) { this.tk = null; this.truck.position.x = -40; } }
+  // 결과 화면: 이기면 점장이 두 팔을 들고 종이 꽃이 내림. 지면 길 건너를 바라봄
+  stage(dt) {
+    const on = this.mode === 'end', M = this.manager, win = this.won; this.conf.visible = on && win; if (!on) { this.endT = 0; return; } this.endT = (this.endT || 0) + dt;
+    M.position.set(4.1, -.12, 7); M.rotation.y = win ? .05 : .75; animate(M, dt, { pose: win ? (this.endT % 4.2 < 2.6 ? 'happy' : 'idle') : 'sad' }); this.hold(M, [], true); this.cart.visible = false; this.albaM.visible = false; this.mark.visible = false; this.trail.forEach(e => { e.visible = false; }); this.botMood = win ? -1 : 1; this.botT = 1;
+    if (win) { const d = this.dm; this.cf.forEach((q, k) => { q[1] -= q[3] * dt; if (q[1] < -.1) q[1] += 6; d.position.set(q[0] + Math.sin(this.time * 1.3 + q[4]) * .25, q[1], q[2]); d.rotation.set(this.time * 2.2 + q[4], q[4], this.time * 1.4 + k); d.scale.setScalar(1); d.updateMatrix(); this.conf.setMatrixAt(k, d.matrix); }); this.conf.instanceMatrix.needsUpdate = true; }
+  }
   setCount(id, n, dt) {
     const b = this.bay[id], im = b.im, b0 = L.bays[id], kind = b0.kind, d = this.dm || (this.dm = new THREE.Object3D()); let dirty = b.n !== n; for (let k = 0; k < CAP; k++) { const t = k < n ? 1 : 0; if (Math.abs(b.sc[k] - t) > .01) { b.sc[k] += (t - b.sc[k]) * Math.min(1, dt * 14); dirty = true; } }
     if (!dirty) return; b.n = n; const F = FACE[id], per = perPack(id), can = ['cola', 'coffee', 'beer', 'ramen'].includes(id);
@@ -368,7 +383,7 @@ export class World {
   }
   sync(s, dt, simDt) {
     const m = s.manager, M = this.manager, live = simDt > 0 ? dt : 0;
-    P.forEach((p, i) => { this.setCount(p.id, Math.min(CAP, s.inv[i].shelf.length), dt); const b = this.bay[p.id], empty = this.mode === 'play' && !s.inv[i].shelf.length; b.ring.material.opacity = lerp(b.ring.material.opacity, empty ? .3 + Math.sin(this.time * 4) * .14 : 0, Math.min(1, dt * 6)); b.disc.visible = s.inv[i].disc;
+    P.forEach((p, i) => { this.setCount(p.id, this.mode === 'end' ? 11 - i % 3 : Math.min(CAP, s.inv[i].shelf.length), dt); const b = this.bay[p.id], empty = this.mode === 'play' && !s.inv[i].shelf.length; b.ring.material.opacity = lerp(b.ring.material.opacity, empty ? .3 + Math.sin(this.time * 4) * .14 : 0, Math.min(1, dt * 6)); b.disc.visible = s.inv[i].disc;
       const bb = this.backBox[i], on = s.inv[i].back.length > 0 && (!this.tk || bb.userData.ok || this.tk.t > 4); bb.userData.s = lerp(bb.userData.s, on ? .82 + .3 * Math.min(1, s.inv[i].back.length / 8) : 0, Math.min(1, dt * 12)); bb.visible = bb.userData.s > .03; bb.scale.setScalar(bb.userData.s); if (!on) bb.userData.ok = false; });
     this.kioskM.visible = s.up.kiosk; this.neon.visible = s.up.sign; this.streaks[this.streaks.length - 1].visible = true;
     // 점장
@@ -380,7 +395,7 @@ export class World {
     // 손님
     const seen = new Set(); if (this.mode === 'play') for (const c of s.customers) { seen.add(c.id); let g = this.people.get(c.id); if (!g) { const l = customerLook(c.look); if (this.w === 'cold') l.scarf = [0xb7848c, 0x6f8fae, 0xe3c9a6][c.look % 3]; g = person(l); g.position.set(c.x, 0, c.z); g.scale.setScalar(.95 + (c.look % 5) * .025); this.addUmb(g, c.look); this.s.add(g); this.people.set(c.id, g); }
       this.place(g, c, dt); const out = c.z > 4.7 || c.x > 7.2; g.userData.umb.visible = this.w === 'rain' && out; animate(g, live || dt * .3, { moving: c.moving && simDt > 0, pose: c.got.length || g.userData.bagged ? 'carry' : g.userData.umb.visible ? 'idle' : c.state === 'gone' && c.mood === 0 ? 'sad' : 'idle' }); if (g.userData.umb.visible) g.userData.aR.rotation.x = -2.2; if (c.happy != null && !g.userData.bagged) g.userData.bagged = c.sum ? c.items || ['snack'] : null; this.hold(g, c.got.length ? c.got.map(q => P[q.i].id) : []); }
-    for (const [id, g] of this.people) if (!seen.has(id)) { this.s.remove(g); this.people.delete(id); }
+    for (const [id, g] of this.people) if (!seen.has(id)) { drop(g); this.people.delete(id); }
     { const C = L.counter, gx = (C.gate[0] + C.gate[1]) / 2, hit = o => o && Math.hypot(o.x - gx, o.z - C.z0 - .25) < .75 && o.moving; this.gateO = lerp(this.gateO, this.mode === 'play' && (hit(m) || hit(al)) ? 1 : 0, Math.min(1, dt * 10)); this.gate.rotation.y = this.gateO * 1.5; }
     // 자동문
     let near = M.position.distanceTo(V(DX, 0, 4.5)) < 1.4; for (const c of s.customers) if (Math.abs(c.x - DX) < .8 && Math.abs(c.z - 4.6) < 1.7) near = true; this.doorO = lerp(this.doorO, near ? 1 : 0, Math.min(1, dt * 8)); this.doors.forEach(d => { d.position.x = DX + d.userData.k * (.43 + this.doorO * .74); });
@@ -390,7 +405,7 @@ export class World {
   addUmb(g, n) { const u = new THREE.Group(), c = [0x3c5a9a, 0xe3c9a6, 0x6f8fae, 0x8c7fa8][n % 4]; u.add(mesh(this.uG || (this.uG = new THREE.ConeGeometry(.62, .32, 9, 1, true)), mat(c, .6, 0, { side: THREE.DoubleSide }), 0, 1.72, .05), mesh(cyl(.012, .012, 1.1, 6), mat(0x333842, .4), .0, 1.25, .05)); u.position.x = .16; u.visible = false; g.add(u); g.userData.umb = u; }
   tickPass(dt) {   // 지나가는 사람: 비 오면 우산을 펴서 날씨를 눈으로 알게 함
     const max = this.q === 'low' ? 1 : 3; while (this.pass.length < max) { const n = Math.floor(Math.random() * 999), g = person(customerLook(n)); this.addUmb(g, n); const d = this.pass.length % 2 ? 1 : -1; g.position.set(-14 * d + Math.random() * 14, -.12, this.pass.length < 2 ? 7 : 14.2); g.rotation.y = d * Math.PI / 2; this.s.add(g); this.pass.push({ g, d, v: 1.1 + Math.random() * .5 }); }
-    for (const p of this.pass) { p.g.position.x += p.d * p.v * dt; if (p.g.position.x * p.d > 22) p.g.position.x = -22 * p.d; p.g.visible = p.g.position.z < 10 || this.mode === 'play'; p.g.userData.umb.visible = this.w === 'rain'; animate(p.g, dt, { moving: true, speed: .7 }); if (this.w === 'rain') p.g.userData.aR.rotation.x = -2.2; }
+    for (const p of this.pass) { p.g.position.x += p.d * p.v * dt; if (p.g.position.x * p.d > 22) p.g.position.x = -22 * p.d; p.g.visible = this.mode === 'play' || this.mode !== 'end' && p.g.position.z < 10; p.g.userData.umb.visible = this.w === 'rain'; animate(p.g, dt, { moving: true, speed: .7 }); if (this.w === 'rain') p.g.userData.aR.rotation.x = -2.2; }
   }
   render() { if (this.comp) this.comp.render(); else this.r.render(this.s, this.cam); }
   project(x, y, z) { const v = this.pv || (this.pv = V()); v.set(x, y, z).project(this.cam); return { x: (v.x + 1) / 2 * this.W, y: (1 - v.y) / 2 * this.H, ok: v.z < 1 }; }

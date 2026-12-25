@@ -12,14 +12,14 @@ const clear = () => { ui.innerHTML = ''; if (hud) { hud.destroy(); hud = null; }
 const learn = k => { if (!tut[k]) { tut[k] = 1; set('sd2.tut', tut); } };
 
 function toTitle() {
-  clear(); scene = 'title'; sim = null; world.setSim(null); world.setMode('title', { snap: true }); world.targetHour = world.hour = 20.4; world.w = 'rain'; A.scene('night', true);
+  clear(); A.duck(false); scene = 'title'; sim = null; world.setSim(null); world.setMode('title', { snap: true }); world.targetHour = world.hour = 20.4; world.w = 'rain'; A.scene('night', true);
   const sv = get('sd2.save', null); let saved = null; if (sv) try { const o = JSON.parse(sv).o; saved = `${AREAS[o.area].name} ${o.day + 1}일째`; } catch (e) { }
   U.title(ui, { area, best: get('sd2.best', {}), saved, onPick: k => { area = k; set('sd2.area', k); A.init(); A.play('tap'); }, onStart: () => { A.init(); A.play('send'); start(); }, onCont: () => { A.init(); A.play('send'); sim = Sim.load(sv); begin(); } });
 }
 function start() { sim = new Sim({ area, seed: Q.get('seed') || String(Date.now()) }); begin(); }
 function begin() { world.setSim(sim); toNight(); }
 function toNight() {
-  clear(); scene = 'night'; set('sd2.save', sim.save()); world.w = 'sun'; world.setMode('night'); world.targetHour = 22.5; A.scene('night', false);
+  clear(); A.duck(false); scene = 'night'; set('sd2.save', sim.save()); world.w = 'sun'; world.setMode('night'); world.targetHour = 22.5; A.scene('night', false);
   night = U.night(ui, sim, icons, { onSend: q => { if (sim.sendOrder(q)) { A.play('send'); toDay(); } }, onChange: () => { } });
 }
 let night;
@@ -30,7 +30,7 @@ function toDay() {
   const f = sim.forecast[sim.day], w = sim.weather[sim.day]; U.banner(ui, `${sim.day + 1}일째 새벽`, sim.day === 0 ? '문 열기 전에 매대를 채워요' : f.w === w ? `예보대로 ${U.j(WEATHER[w].name, '이에요', '예요')}` : `예보가 빗나가서 ${U.j(WEATHER[w].name, '이에요', '예요')}`);
 }
 function pause() {
-  if (scene !== 'day') return; paused = !paused; A.play('tap'); const o = ui.querySelector('.pause'); if (o) o.remove(); if (!paused) return;
+  if (scene !== 'day') return; paused = !paused; A.play('tap'); A.duck(paused); const o = ui.querySelector('.pause'); if (o) o.remove(); if (!paused) return;
   const e = U.$('<div class="pause"><div><h2>잠깐 멈춤</h2><button class="go">계속하기</button><button class="h">오늘 밤 발주부터 다시</button><button class="t">처음 화면으로</button></div></div>'); e.querySelector('.go').onclick = pause; e.querySelector('.h').onclick = () => { sim = Sim.load(get('sd2.save')); begin(); }; e.querySelector('.t').onclick = toTitle; ui.append(e);
 }
 function tapShelf(i) {
@@ -78,8 +78,8 @@ function dayEnd() {
 }
 function bankrupt() { clear(); A.play('lose'); const e = U.$(`<div class="pause"><div><h2>현금이 떨어졌어요</h2><p style="margin-bottom:8px">임대료를 못 내서 가게를 더 열 수 없어요.</p><button class="go">어젯밤 발주부터 다시</button><button class="t">처음 화면으로</button></div></div>`); e.querySelector('.go').onclick = () => { sim = Sim.load(get('sd2.save')); begin(); }; e.querySelector('.t').onclick = () => { set('sd2.save', null); toTitle(); }; ui.append(e); }
 function finish() {
-  clear(); scene = 'final'; world.setMode('end'); set('sd2.save', null); const g = U.grade(sim), best = get('sd2.best', {}), me = sim.total(); if (!best[sim.area] || me > best[sim.area].me) { best[sim.area] = { me, g }; set('sd2.best', best); }
-  A.play(me > sim.total('rival') ? 'win' : 'lose'); U.final(ui, sim, icons, { onHome: toTitle, onRetry: () => { area = sim.area; start(); } });
+  clear(); scene = 'final'; world.won = sim.total() > sim.total('rival'); world.setMode('end'); world.targetHour = world.won ? 19.1 : 21; set('sd2.save', null); const g = U.grade(sim), best = get('sd2.best', {}), me = sim.total(), old = best[sim.area]; if (!best[sim.area] || me > best[sim.area].me) { best[sim.area] = { me, g }; set('sd2.best', best); }
+  A.play(me > sim.total('rival') ? 'win' : 'lose'); U.final(ui, sim, icons, { old: old && old.me, onHome: toTitle, onRetry: () => { area = sim.area; start(); } });
 }
 
 // ---------- 입력 ----------
@@ -93,7 +93,7 @@ cv.addEventListener('pointermove', e => {
 const up = e => { pts.delete(e.pointerId); if (!down || down.drag || e.type === 'pointercancel') { down = null; return; } down = null; if (scene !== 'day' || paused) return; const h = world.pick(e.clientX, e.clientY); if (!h) return; if (h.type === 'shelf') tapShelf(h.i); else if (h.type === 'counter') { sim.tapCounter(); learn('pay'); A.play('tap'); } else { sim.tapFloor(h.x, h.z); A.play('tap'); } };
 cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up); cv.addEventListener('wheel', e => { if (scene === 'day') { world.zoom = Math.max(1, Math.min(2.4, world.zoom * Math.exp(-e.deltaY * .0012))); if (world.zoom < 1.03) world.pan.set(0, 0, 0); } }, { passive: true });
 addEventListener('keydown', e => { if (e.repeat || scene !== 'day' || e.target.closest && e.target.closest('button') && e.key !== 'Escape') return; if (e.key === ' ' || e.key === 'Escape') { e.preventDefault(); pause(); } else if (e.key === 'c' || e.key === 'C' || e.key === 'ㅊ') { sim.tapCounter(); A.play('tap'); } });
-document.addEventListener('visibilitychange', () => { if (document.hidden && scene === 'day' && !paused) pause(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && scene === 'day' && !paused) pause(); A.sleep(document.hidden); });
 
 // ---------- 반복 ----------
 let last = 0;
@@ -105,7 +105,7 @@ function tick(dt) {
 function loop(t) {
   requestAnimationFrame(loop); const raw = (t - last) / 1000; last = t; if (window.__manual) return; tick(Math.min(.05, Math.max(0, raw))); world.render();
   // 기기가 힘들어하면 화질을 한 단계씩 낮춤
-  if (raw < .5) { ft += raw; if (++frames >= 90) { const f = frames / ft; frames = ft = 0; if (f < 34 && world.q !== 'low' && !Q.get('q')) world.setQuality(world.q === 'high' ? 'mid' : 'low'); } }
+  if (raw < .5) { ft += raw; if (++frames >= 90) { const f = frames / ft; frames = ft = 0; if (f < 34 && !Q.get('q')) { if (world.q !== 'low') world.setQuality(world.q === 'high' ? 'mid' : 'low'); else if (f < 26 && !world.thin) { world.thin = .75; world.resize(world.W, world.H); } } } }
 }
 async function boot() {
   const ld = U.$('<div class="load"><b>STORE DUEL</b><span>가게 불을 켜는 중이에요</span></div>'); ui.append(ld);
@@ -114,7 +114,7 @@ async function boot() {
   try {
     icons = skuIcons(); const touch = matchMedia('(pointer:coarse)').matches; world = new World(cv, Q.get('q') || (touch ? 'mid' : 'high'));
   } catch (e) { console.error(e); ld.innerHTML = '<b>3D를 켤 수 없어요</b><span>이 브라우저에서는 WebGL이 꺼져 있어요. <a href="../game/" style="color:#7be3a6">2D판 하기</a></span>'; return; }
-  const fit = () => world.resize(innerWidth, innerHeight); fit(); addEventListener('resize', fit); toTitle(); world.update(.016, 0); world.render(); ui.append(ld); setTimeout(() => { ld.style.opacity = 0; setTimeout(() => ld.remove(), 650); }, 150); requestAnimationFrame(t => { last = t; loop(t); });
+  const fit = () => world.resize(innerWidth, innerHeight); fit(); addEventListener('resize', fit); addEventListener('orientationchange', () => setTimeout(fit, 350)); cv.addEventListener('webglcontextrestored', () => { world.env(); world.setQuality(world.q); }); toTitle(); world.update(.016, 0); world.render(); ui.append(ld); setTimeout(() => { ld.style.opacity = 0; setTimeout(() => ld.remove(), 650); }, 150); requestAnimationFrame(t => { last = t; loop(t); });
   window.__sd = { get sim() { return sim; }, get scene() { return scene; }, get night() { return night; }, world, tick, P, L, tapShelf };
 }
 boot();
