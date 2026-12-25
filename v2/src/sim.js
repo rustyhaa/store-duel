@@ -8,6 +8,7 @@ export const OPEN = 7 * 60, CLOSE = 22 * 60, PREP = 6 * 60;
 export const SEC_PER_HOUR = 4.6;  // 문 연 15시간 = 69초
 export const PREP_SEC = 10;       // 문 열기 전 진열 시간
 export const CAP = 12;            // 매대 한 칸 = 12묶음
+export const LEFT = 0.5;           // 닷새째 문 닫고 남은 물건은 원가의 반값에 넘김. 안 그러면 오래 가는 상품을 끝없이 쌓는 게 늘 이득
 export const START_CASH = 280000;
 export const RENT = 50000, POWER = 30000, ROYALTY = 0.3;   // 근거: docs/rules.md (임대료 월 150만, 전기 월 95만, 본부 몫 30%)
 export const DISC_T = 20 * 60, DISC = 0.3, DISC_MIN = 3;   // 할인은 20시부터, 매대에 3묶음 이상 남은 것만 권함(그보다 적으면 정가로 팔리는 게 나음)
@@ -204,7 +205,7 @@ export class Sim {
   drain() { const e = this.events; this.events = []; return e; }
   newDayStats() {
     this.st = { sales: 0, cogs: 0, waste: 0, wasteN: 0, buy: 0, cust: 0, lost: 0, lostQueue: 0, lostEmpty: 0, crossIn: 0, happy: 0, served: 0,
-      sold: P.map(() => 0), want: P.map(() => 0), miss: P.map(() => 0), missBack: P.map(() => 0), wasteP: P.map(() => 0), hit: P.map(() => 0), hitWon: 0, subN: P.map(() => 0), lostSum: 0, found: [], discN: 0, invest: 0, combo: 0, bestCombo: 0 };
+      sold: P.map(() => 0), want: P.map(() => 0), miss: P.map(() => 0), missBack: P.map(() => 0), wasteP: P.map(() => 0), hit: P.map(() => 0), hitWon: 0, subWon: P.map(() => 0), leftP: P.map(() => 0), left: 0, spare: 0, lostSum: 0, found: [], discN: 0, invest: 0, combo: 0, bestCombo: 0 };
   }
 
   // ---------- 밤: 발주 ----------
@@ -226,8 +227,9 @@ export class Sim {
   }
   sendOrder(q) {
     const cost = this.orderCost(q); if (this.phase !== 'night' || cost > this.cash) return false;
+    this.snap = this.save();
     this.rec = this.recommendAll(); this.sent = q.slice(); this.cash -= cost;
-    this.newDayStats(); this.st.buy = cost; this.st.invest = this.investTonight || 0; this.investTonight = 0;
+    this.newDayStats(); this.st.buy = cost; this.st.spare = this.cash; this.st.invest = this.investTonight || 0; this.investTonight = 0;
     // 어제 남은 재고 + 추천대로였다면 있었을 양 → 이걸 넘어 팔린 건 내 판단 덕
     this.baseAvail = P.map((p, i) => this.inv[i].shelf.length + this.inv[i].back.length + Math.min(q[i], this.rec[i]));
     this.orderedMore = P.map((p, i) => q[i] > this.rec[i]);
@@ -372,7 +374,8 @@ export class Sim {
       else {
         m.idle += dt; m.state = 'idle';
         // 손이 비었는데 계산할 손님이 있으면 알아서 계산대로. 무엇을 채울지는 플레이어 몫
-        if (m.idle > 0.7 && this.queue.length) { m.cur = { type: 'counter' }; m.path = route(m, C.staff); }
+        if (m.idle > 0.7 && (this.queue.length || this.regs.m)) {   // 계산하다 만 손님도 챙김. 안 그러면 문 닫고도 하루가 안 끝남
+          m.cur = { type: 'counter' }; m.path = route(m, C.staff); }
         return;
       }
     }
@@ -460,7 +463,7 @@ export class Sim {
       const subs = P.filter(q => q.group === p.group && q !== p && this.inv[q.i].shelf.length), r = rng(this.seed + 's' + c.id + w.i);
       const sub = subs.length && r() < 0.45 ? subs[0] : null;
       if (!got) this.emit('miss', { id: c.id, i: w.i, back: v.back.length, ledger: v.ledger, sub: sub ? sub.i : null });
-      if (sub && !got) { c.want.unshift({ i: sub.i, q: 1 }); this.st.subN[w.i]++; }
+      if (sub && !got) { c.want.unshift({ i: sub.i, q: 1 }); this.st.subWon[w.i] += (sub.price - sub.cost) * PACK; }
     }
     // 할인 스티커를 본 손님은 하나 더 집기도 함
     if (this.t >= DISC_T) { const d = P.find(q => this.inv[q.i].disc && this.inv[q.i].shelf.some(e => e <= this.day) && q.i !== w.i && !c.got.some(g => g.i === q.i) && !c.want.some(x => x.i === q.i)); if (d && !c.deal && rng(this.seed + 'k' + c.id)() < 0.7) { c.deal = true; c.want.push({ i: d.i, q: 1 }); } }
@@ -494,8 +497,8 @@ export class Sim {
     s.sales += price; s.cogs += p.cost * PACK; s.sold[g.i]++; this.cash += price; this.inv[g.i].ledger--; if (g.disc) s.discN++;
     c.sum = (c.sum || 0) + price;
     const hit = !g.disc && this.orderedMore[g.i] && s.sold[g.i] > this.baseAvail[g.i];
-    if (hit) { s.hit[g.i]++; s.hitWon += (p.price - p.cost) * PACK; }
-    this.emit('scan', { id: c.id, i: g.i, price, hit });
+    if (hit) { s.hit[g.i]++; s.hitWon += (p.price - p.cost) * PACK * (1 - ROYALTY); }
+    this.emit('scan', { id: c.id, i: g.i, price, hit, won: Math.round((p.price - p.cost) * PACK * (1 - ROYALTY)) });
   }
   paid(c) {
     const s = this.st; s.served++; const ok = !c.miss && c.wait < 7;
@@ -516,12 +519,14 @@ export class Sim {
     });
     s.royalty = Math.round((s.sales - s.cogs) * ROYALTY); s.fixed = RENT + POWER;
     this.cash -= s.royalty + s.fixed;
-    s.profit = s.sales - s.cogs - s.waste - s.royalty - s.fixed;
+    if (d >= this.days - 1) { P.forEach((p, i) => { s.leftP[i] = this.inv[i].shelf.length + this.inv[i].back.length; const w = s.leftP[i] * p.cost * PACK; s.left += w * (1 - LEFT); this.cash += w * LEFT; }); s.left = Math.round(s.left); }
+    s.profit = s.sales - s.cogs - s.waste - s.left - s.royalty - s.fixed;
     s.day = d; s.weather = this.weather[d]; s.cash = this.cash; s.rating = this.rating; s.order = this.sent; s.rec = this.rec;
     // 길 건너 정산(인건비·임대료 같은 조건)
     const R = this.rst; let left = null;
     P.forEach((p, i) => { const v = this.rivalInv[i], b = v.lots.length; v.lots = v.lots.filter(e => e > d); const n = b - v.lots.length; R.waste += n * p.cost * PACK; v.ledger -= n; const gh = v.ledger - v.lots.length; if (gh >= 2 && R.miss[i] && (!left || R.miss[i] > R.miss[left.i])) left = { i, ledger: v.ledger, miss: R.miss[i] }; });
-    R.profit = R.sales - R.cogs - R.waste - Math.round((R.sales - R.cogs) * ROYALTY) - s.fixed; R.ghost = left;
+    R.left = d >= this.days - 1 ? Math.round(P.reduce((a, p, i) => a + this.rivalInv[i].lots.length * p.cost * PACK * (1 - LEFT), 0)) : 0;
+    R.profit = R.sales - R.cogs - R.waste - R.left - Math.round((R.sales - R.cogs) * ROYALTY) - s.fixed; R.ghost = left;
     this.hist.push(s); this.rivalHist.push(R);
     this.phase = 'done'; this.emit('dayEnd');
   }
@@ -530,33 +535,58 @@ export class Sim {
   get finished() { return this.phase === 'done' && this.day >= this.days - 1; }
   toNight() { if (this.phase !== 'done') return; this.day++; this.phase = 'night'; this.t = CLOSE; this.customers = []; this.queue = []; this.regs = {}; }
 
-  // AI보다 덜 남긴 날, 가장 크게 아쉬웠던 한 가지. 대신 다른 걸 산 손님은 빼고, 본부 몫도 뺀 금액
+  // AI보다 덜 남긴 날, 가장 크게 아쉬웠던 한 가지와 그랬다면 더 남았을 돈(본부 몫과, 대신 산 물건의 이익은 뺌).
+  // 손님이 찾을 때 창고에 있던 물건은 버렸더라도 발주가 아니라 진열 탓으로 셈.
+  // "더 넣었다면"은 공식만으로는 두 배쯤 부풀려짐(더 팔면 계산·진열에 손이 가서 다른 상품이 덜 팔림) → 그날을 다시 돌려 본 값과 섞음. 맞는지는 tools/regret_test.mjs
   regret(s = this.st) {
     const R = this.rivalHist[this.rivalHist.length - 1], gap = R.profit - s.profit; if (gap <= 0) return null;
     const c = [], keep = 1 - ROYALTY, W = WEATHER[s.weather];
     P.forEach((p, i) => {
-      const m = (p.price - p.cost) * PACK * keep, lost = Math.max(0, s.miss[i] - (s.subN ? s.subN[i] : 0)), back = Math.min(lost, s.missBack[i]), short = lost - back;
-      if (short) c.push({ k: 'short', i, n: short, won: short * m, w: (W.m[p.id] || 1) > 1.3 });
-      if (back) c.push({ k: 'back', i, n: back, won: back * m });
-      if (s.wasteP[i]) c.push({ k: 'waste', i, n: s.wasteP[i], won: s.wasteP[i] * p.cost * PACK });
+      const miss = s.miss[i], m = (p.price - p.cost) * PACK * keep - (miss ? s.subWon[i] * keep / miss : 0), back = Math.min(miss, s.missBack[i]), short = miss - back, saved = Math.min(back, s.wasteP[i]), waste = s.wasteP[i] - saved, left = Math.min(s.leftP[i], s.order[i]);
+      if (short) c.push({ k: 'short', i, n: short, won: short * m, w: (W.m[p.id] || 1) > 1.3, poor: s.spare < short * p.cost * PACK });
+      if (back) c.push({ k: 'back', i, n: back, saved, won: back * m + saved * p.cost * PACK });
+      if (waste) c.push({ k: 'waste', i, n: waste, won: waste * p.cost * PACK });
+      if (left) c.push({ k: 'left', i, n: left, won: left * p.cost * PACK * (1 - LEFT) });
     });
     if (s.lostSum) c.push({ k: 'queue', n: s.lostQueue, won: s.lostSum * keep });
-    c.sort((a, b) => b.won - a.won); return { gap, top: c[0] || null };
+    const by = () => c.sort((a, b) => b.won - a.won); by();
+    for (const o of c.filter(o => o.k === 'short').slice(0, 3)) { const q = s.order.slice(); q[o.i] += o.n; o.won = this.temper(o.won, this.replay(q) - this.asIs()); }
+    c.splice(0, c.length, ...c.filter(o => o.won >= 1000)); by(); return { gap, top: c[0] || null };
+  }
+  // 오늘 아침으로 돌아가 다른 발주로 하루를 다시 돌림. 손은 보통 빠르기의 자동 점장.. 견주는 것이 이익이라 현금은 넉넉한 것으로 침
+  temper(f, r) { return (f * .75 + r) / 2; }   // 다시 돌린 값에도 손님 한 명 차이의 우연이 섞임. 둘의 평균이 가장 덜 어긋남(190번: 공식 10.9k, 다시 6.9k, 평균 6.0k)
+  asIs() { if (!this.same || this.same.day !== this.st.day) this.same = { day: this.st.day, v: this.replay(this.st.order) }; return this.same.v; }
+  replay(q) {
+    const c = Sim.load(this.snap); c.cash += 1e6; c.sendOrder(q); let clock = 0, next = 0;
+    while (c.phase !== 'done') { c.update(.1); clock += .1; if (clock >= next) { next = clock + 1.5; c.auto(); } c.events.length = 0; }
+    return c.st.profit;
+  }
+  auto() {
+    const m = this.manager, busy = m.cur && m.cur.type === 'shelf'; if (busy || m.tasks.length || this.regs.m) return;
+    if (this.queue.some(c => c.wait > 3.5) || this.queue.length >= 3) return void this.tapCounter(); if (this.queue.length && m.cur) return;
+    P.filter(p => this.inv[p.i].back.length && this.inv[p.i].shelf.length < CAP * .6).sort((a, b) => this.inv[a.i].shelf.length - this.inv[b.i].shelf.length || b.price - a.price).slice(0, this.up.cart ? 3 : 1).forEach(p => this.tapShelf(p.i));
   }
   // 내 발주 판단이 어떤 결과가 됐나: 추천과 다르게 낸 품목마다 한 줄
   judge(s = this.st) {
-    const out = [];
+    if (s.jd) return s.jd; const out = [];
     P.forEach((p, i) => {
       const q = s.order[i], r = s.rec[i], df = q - r; if (!df) return;
-      const m = (p.price - p.cost) * PACK;
+      const m = (p.price - p.cost) * PACK * (1 - ROYALTY), short = s.miss[i] - Math.min(s.miss[i], s.missBack[i]);
       if (df > 0) {
-        if (s.hit[i]) out.push({ i, q, r, good: true, won: s.hit[i] * m, t: `${s.hit[i]}묶음이 더 팔렸어요` });
-        else if (s.wasteP[i]) out.push({ i, q, r, good: false, won: -Math.min(df, s.wasteP[i]) * p.cost * PACK, t: `${s.wasteP[i]}묶음을 버렸어요` });
+        // 더 시킨 것 중 더 팔린 만큼은 이익, 버리거나 반값에 넘긴 만큼은 손해. 둘을 합쳐서 말함
+        const h = s.hit[i], w = Math.min(df - h, s.wasteP[i]), l = Math.min(df - h - w, s.leftP[i]), net = h * m - w * p.cost * PACK - l * p.cost * PACK * (1 - LEFT);
+        if (h && net > 0) out.push({ i, q, r, good: true, won: net, t: `${h}묶음이 더 팔렸어요` });
+        else if (w > 0) out.push({ i, q, r, good: false, won: net, t: (h ? `${h}묶음 더 팔았지만 ` : '') + (s.missBack[i] ? `${w}묶음을 창고에 두고 버렸어요` : `${w}묶음을 버렸어요`) });
+        else if (l > 0) out.push({ i, q, r, good: false, won: net, t: (h ? `${h}묶음 더 팔았지만 ` : '') + `${l}묶음은 반값에 넘겼어요` });
         else out.push({ i, q, r, good: null, won: 0, t: p.life === 1 ? '딱 맞게 끝났어요' : '남은 건 내일 팔아요' });
-      } else if (s.miss[i]) out.push({ i, q, r, good: false, won: -Math.min(-df, s.miss[i]) * m, t: `${s.miss[i]}묶음이 모자랐어요` });
+      } else if (short) out.push({ i, q, r, good: false, won: -Math.min(-df, short) * m, t: `${short}묶음이 모자랐어요` });
+      else if (s.day >= this.days - 1 && p.life !== 1) out.push({ i, q, r, good: true, won: -df * p.cost * PACK * (1 - LEFT), t: '반값에 넘길 뻔한 걸 막았어요' });
       else out.push({ i, q, r, good: true, won: p.life === 1 ? -df * p.cost * PACK : 0, t: p.life === 1 ? '버릴 뻔한 걸 막았어요' : '모자라지 않았어요' });
     });
-    return out.sort((a, b) => Math.abs(b.won) - Math.abs(a.won));
+    const by = () => out.sort((a, b) => Math.abs(b.won) - Math.abs(a.won)); by(); if (s !== this.st || !this.snap) return out;
+    // 손해는 공식이 정확함. 이익은 보여 줄 위 셋만 추천대로였을 때를 다시 돌려 보고 맞춤
+    for (const o of out.slice(0, 3)) if (o.won > 0 && s.hit[o.i]) { const q = s.order.slice(); q[o.i] = o.r; o.won = this.temper(o.won, this.asIs() - this.replay(q)); if (o.won <= 0) { o.good = false; o.t += '. 대신 다른 게 덜 팔렸어요'; } }
+    by(); return s.jd = out;
   }
 
   save() {
@@ -564,5 +594,6 @@ export class Sim {
     return JSON.stringify({ v: 1, o });
   }
   static load(s) { const j = JSON.parse(s); if (j.v !== 1) return null; const m = new Sim(j.o); Object.assign(m, j.o); if (m.up.kiosk) m.cash += 130000; m.up = { cart: !!m.up.cart, sign: !!m.up.sign };   // 없어진 셀프 계산대를 산 저장은 값을 돌려줌
+    m.hist.forEach(h => { for (const k of ['subWon', 'leftP']) if (!h[k]) h[k] = P.map(() => 0); h.left = h.left || 0; });   // 이전 판의 저장에는 없던 칸
     m.st = m.hist.length ? m.hist[m.hist.length - 1] : m.st; return m; }
 }

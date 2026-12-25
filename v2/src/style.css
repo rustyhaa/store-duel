@@ -49,7 +49,7 @@ button:focus-visible{outline:3px solid var(--y);outline-offset:2px}
 .tasks span{padding:0 4px 0 6px;white-space:nowrap}
 .coach{background:#fff;color:var(--ink);border-radius:18px;padding:13px 20px;font-size:17px;font-weight:700;box-shadow:0 10px 36px rgba(0,0,0,.28);text-align:center;animation:up .35s both;max-width:100%}
 .coach em{font-style:normal;color:var(--gd)}
-.say{color:#fff;font-size:15px;text-shadow:0 1px 8px rgba(0,0,0,.9),0 0 2px rgba(0,0,0,.7);min-height:22px;text-align:center}
+.say{color:#fff;font-size:15px;line-height:1.35;border-radius:12px;padding:6px 13px;text-align:center}.say:not(:empty){background:var(--glass)}
 
 /* 마감 할인 */
 .dis{display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap;background:var(--y);color:var(--ink);border-radius:18px;padding:6px 8px 6px 16px;font-weight:700;box-shadow:0 8px 28px rgba(0,0,0,.3);animation:up .35s both}.dis button{pointer-events:auto;min-height:44px;padding:0 14px 0 6px;display:flex;align-items:center;gap:5px;font-size:15px;white-space:nowrap}.dis img{width:34px;height:34px;object-fit:contain}
@@ -76,7 +76,7 @@ button:focus-visible{outline:3px solid var(--y);outline-offset:2px}
 @keyframes rise{0%{opacity:0;translate:0 14px;scale:.7}18%{opacity:1;scale:1.12}30%{scale:1}75%{opacity:1}100%{opacity:0;translate:0 -58px}}
 .pop.hit span{font-size:19px;color:var(--ink);background:var(--y);text-shadow:none;border-radius:12px;padding:8px 14px;animation-duration:2.2s;box-shadow:0 8px 28px rgba(246,196,69,.55)}
 .pop.lost span{color:#fff;background:var(--r);text-shadow:none;border-radius:11px;padding:6px 12px;font-size:15px;animation-duration:2s}
-.pop.combo span{color:#fff;font-size:17px;text-shadow:0 2px 12px rgba(0,60,25,1),0 0 3px rgba(0,60,25,1)}
+.pop span{text-align:center;line-height:1.2}.pop small{display:block;color:#fff;font-size:15px;text-shadow:0 2px 12px rgba(0,60,25,1),0 0 3px rgba(0,60,25,1)}
 .found{position:absolute;left:50%;top:22%;transform:translateX(-50%);background:var(--paper);border-radius:20px;padding:20px 30px;text-align:center;box-shadow:0 20px 70px rgba(0,0,0,.4);animation:up .3s both;pointer-events:none!important;max-width:92vw}
 .found .eq{display:flex;gap:18px;justify-content:center;align-items:center;font-size:17px;font-weight:700;margin:8px 0 6px}.found .eq b{font-size:42px;line-height:1;display:block}.found .eq s{color:var(--sub);text-decoration-color:var(--r);text-decoration-thickness:3px}.found .eq u{text-decoration:none;color:var(--r)}
 .banner{position:absolute;left:0;right:0;top:36%;text-align:center;color:#fff;pointer-events:none!important;animation:ban 2.6s both;text-shadow:0 4px 40px rgba(0,0,0,.75),0 1px 4px rgba(0,0,0,.4)}.banner b{display:block;font-size:clamp(40px,6.4vw,88px);letter-spacing:-.03em;line-height:1.05}.banner span{font-size:clamp(17px,1.8vw,24px)}@keyframes ban{0%{opacity:0;translate:0 30px}16%,78%{opacity:1;translate:0 0}100%{opacity:0;translate:0 -18px}}
