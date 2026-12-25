@@ -61,12 +61,25 @@ export function night(root, sim, icons, { onSend, onChange }) {
 export class Hud {
   constructor(root, fx, sim, icons, act) {
     this.sim = sim; this.fx = fx; this.icons = icons; this.act = act; const h = AREAS[sim.area].hours, mx = Math.max(...h);
-    this.e = $(`<div class="hud"><div class="pill clock">${wx(sim.weather[sim.day])}<div><small>${sim.day + 1}일째 / ${DAYS}</small><span class="big num"></span></div><div class="bar" title="시간대별 손님">${h.map(v => `<i style="height:${v / mx * 100}%"></i>`).join('')}</div></div><div class="sp"></div><div class="pill rate"><div><small>손님 평점</small><span class="big num"></span></div></div><div class="pill cash"><div style="text-align:right"><small>현금</small><span class="big num"></span></div></div><div class="pill ctl"><button class="p" aria-label="일시정지">${IC.pause}</button><button class="s" aria-label="빠르게">2x</button><button class="m" aria-label="소리">${A.muted() ? IC.mute : IC.snd}</button></div></div>`);
+    this.e = $(`<div class="hud"><div class="pill clock">${wx(sim.weather[sim.day])}<div><small>${sim.day + 1}일째 / ${DAYS}</small><span class="big num"></span></div><div class="bar" title="시간대별 손님">${h.map(v => `<i style="height:${v / mx * 100}%"></i>`).join('')}</div></div><div class="sp"></div><div class="pill vs" role="img" aria-label="오늘 매출 비교"><div class="r num"><span class="a"><i>나</i><b>0</b></span><small>매출</small><span class="z"><b>0</b><i>AI</i></span></div><div class="g"><i></i></div><div class="nt"></div></div><div class="pill rate"><div><small>손님 평점</small><span class="big num"></span></div></div><div class="pill cash"><div style="text-align:right"><small>현금</small><span class="big num"></span></div></div><div class="pill ctl"><button class="p" aria-label="일시정지">${IC.pause}</button><button class="s" aria-label="빠르게">2x</button><button class="m" aria-label="소리">${A.muted() ? IC.mute : IC.snd}</button></div></div>`);
     this.dock = $('<div class="dock"><div class="say"></div><div class="c"></div><div class="dis hide"></div><div class="tasks hide"></div><div class="strip"></div></div>'); root.append(this.e, this.dock);
     this.clk = this.e.querySelector('.clock .big'); this.cash = this.e.querySelector('.cash .big'); this.rt = this.e.querySelector('.rate .big'); this.bars = [...this.e.querySelectorAll('.bar i')]; this.tk = this.dock.querySelector('.tasks'); this.sayE = this.dock.querySelector('.say'); this.cE = this.dock.querySelector('.c'); this.shown = sim.cash; this.tkKey = this.dsKey = ''; this.ds = this.dock.querySelector('.dis'); this.st = this.dock.querySelector('.strip');
     this.sb = P.map((p, i) => { const b = $(`<button aria-label="${p.name} 매대"><img src="${icons[p.id]}" alt=""><b class="num"></b><i class="num"></i></button>`); b.onclick = () => act.shelf(i); this.st.append(b); b.key = ''; return b; });
     this.e.querySelector('.p').onclick = act.pause; this.e.querySelector('.s').onclick = e => { e.currentTarget.classList.toggle('on', act.speed()); }; this.e.querySelector('.m').onclick = e => { A.mute(!A.muted()); e.currentTarget.innerHTML = A.muted() ? IC.mute : IC.snd; };
+    this.vA = this.e.querySelector('.vs .a b'); this.vB = this.e.querySelector('.vs .z b'); this.vG = this.e.querySelector('.vs .g i'); this.nt = this.e.querySelector('.nt'); this.nf = $('<div class="tag nwf hide"><div class="n"></div></div>'); fx.append(this.nf); this.va = this.vb = 0; this.rLog = [[0, 0]]; this.lead = 0; this.leT = -999; this.nwT = -999; this.nw = null; this.gone = new Set();
     this.tags = P.map(p => { const t = $('<div class="tag hide"><div class="n"></div></div>'); fx.append(t); t.key = ''; return t; }); this.waits = new Map(); this.bubs = []; this.pops = [];
+  }
+  // 길 건너 소식 한 줄. AI 가게가 화면에 보이면 그 가게 옆에, 안 보이면 매출 막대 아래에
+  news(t, cls = '', near = false) { this.nw = { l: 3.2, near }; this.nt.className = 'nt on ' + cls; this.nt.textContent = t; this.nf.className = 'tag nwf hide'; this.nf.firstChild.textContent = t; }
+  rival(e) { if (e.miss == null) return; if (this.gone.has(e.miss) || this.nw || this.sim.t - this.nwT < 40) return; this.gone.add(e.miss); this.nwT = this.sim.t; this.news(`AI 가게 ${P[e.miss].name} 없음`, '', true); }
+  duel(dt, W) {
+    const s = this.sim, a = s.st.sales, L = this.rLog, n = L[L.length - 1]; if (n[1] !== s.rst.sales) L.push([s.t, s.rst.sales]);
+    // AI 손님은 오자마자 매출로 잡히지만 우리 손님은 고르고 줄 서서 계산함(평균 107~124분). 같은 조건으로 보이게 AI 매출도 그만큼 늦게 보여 줌
+    while (L.length > 1 && (s.t >= CLOSE || L[1][0] <= s.t - 100)) L.shift(); const b = L[0][1], k = 1 - Math.exp(-dt * 8), d = a - b; this.va += (a - this.va) * k; this.vb += (b - this.vb) * k;
+    this.vA.textContent = won(Math.abs(a - this.va) < 50 ? a : this.va); this.vB.textContent = won(Math.abs(b - this.vb) < 50 ? b : this.vb); this.vG.style.width = (this.va + this.vb > 1 ? Math.max(6, Math.min(94, this.va / (this.va + this.vb) * 100)) : 50) + '%';
+    // 역전: 잔차이로 왔다 갔다 할 때는 조용히 있음
+    if (Math.abs(d) >= 10000 && Math.sign(d) !== this.lead) { const was = this.lead; this.lead = Math.sign(d); if (was && this.sim.t - this.leT > 60) { this.leT = this.sim.t; this.news(d > 0 ? 'AI를 앞질렀어요' : 'AI가 앞서가요', d > 0 ? 'me' : ''); A.play(d > 0 ? 'hit' : 'lost'); } }
+    if (this.nw) { const p = W.project(11.2, 1.9, 1.6), see = this.nw.near && p.ok && p.x > 80 && p.x < W.W - 80 && p.y > 96 && p.y < W.H - 150; this.nf.classList.toggle('hide', !see); this.nt.classList.toggle('on', !see); if (see) this.nf.style.transform = `translate(${p.x.toFixed(1)}px,${p.y.toFixed(1)}px)`; if ((this.nw.l -= dt) <= 0) { this.nw = null; this.nt.classList.remove('on'); this.nf.classList.add('hide'); } }
   }
   say(t) { this.sayE.textContent = t; this.sayT = 5; }
   coach(h) { if (this.co === h) return; this.co = h; this.cE.innerHTML = h ? `<div class="coach">${h}</div>` : ''; }
@@ -77,6 +90,7 @@ export class Hud {
     const s = this.sim, W = world, at = (e, p) => { e.style.transform = `translate(${p.x.toFixed(1)}px,${p.y.toFixed(1)}px)`; };
     this.clk.textContent = fmt(s.t); const h = Math.floor(s.t / 60) - 7; if (h !== this.h) { this.h = h; this.bars.forEach((b, k) => { b.className = k < h ? 'p' : k === h ? 'n' : ''; }); }
     const dc = s.cash - this.shown; if (Math.abs(dc) > 1) this.shown += Math.abs(dc) < 60 ? dc : dc * Math.min(1, dt * 9); this.cash.textContent = won(this.shown); this.rt.textContent = s.rating.toFixed(1);
+    this.duel(dt, W);
     if (this.sayT > 0 && (this.sayT -= dt) <= 0) this.sayE.textContent = '';
     // 매대 이름표
     const m = s.manager, exp = s.expiring(); P.forEach((p, i) => {
@@ -107,14 +121,20 @@ export function rivalLine(sim) {
   if (R.miss[k] >= 2 && (WEATHER[w].m[P[k].id] || 1) > 1.3) return `AI는 날씨를 몰라서 ${P[k].name} ${R.miss[k]}묶음을 못 팔았어요. 그 손님 일부가 우리 가게로 왔어요.`;
   if (R.crossIn >= 2) return `우리 가게를 나간 손님 ${R.crossIn}명이 AI 가게로 갔어요.`; return R.waste ? `AI 가게는 ${won(R.waste)}원어치를 버렸어요.` : 'AI 가게는 조용한 하루였어요.';
 }
+// 오늘 왜 AI보다 덜 남겼나
+function regretBox(sim, icons) {
+  const r = sim.regret(); if (!r) return ''; const o = r.top, p = o && P[o.i], wn = { rain: '비가 와서', heat: '더워서', cold: '추워서' }[sim.st.weather];
+  const t = !o ? '' : o.k === 'short' ? [`${j(p.name, '을', '를')} ${o.n}묶음 더 넣었다면`, o.w ? `${wn} 많이 찾았어요` : '물건이 모자라 못 팔았어요'] : o.k === 'back' ? [`${j(p.name, '을', '를')} 매대에 올려 뒀다면`, `창고에 있는데 ${o.n}묶음을 못 팔았어요`] : o.k === 'waste' ? [`${j(p.name, '을', '를')} ${o.n}묶음 덜 넣었다면`, '남아서 버렸어요'] : ['줄을 더 빨리 계산했다면', `${o.n}명이 기다리다 갔어요`];
+  return `<div class="box why" style="animation-delay:.2s"><h3>오늘은 AI보다 ${won(r.gap)}원 덜 남겼어요</h3>${o ? `<div class="j">${p ? `<img src="${icons[p.id]}" alt="">` : `<span class="q">${o.n}명</span>`}<div>${t[0]}<small>${t[1]}</small></div><b class="w p num">${swon(Math.round(o.won / 100) * 100)}</b></div>${o.won > r.gap ? '<p>이것만 했어도 이길 수 있었어요.</p>' : ''}` : '<div style="opacity:.85">놓친 건 없었어요. AI 가게에 손님이 더 많았어요.</div>'}</div>`;
+}
 export function dayEnd(root, sim, icons, onNext) {
   const s = sim.st, R = sim.rivalHist[sim.rivalHist.length - 1], js = sim.judge(s).slice(0, 3), me = sim.total(), ai = sim.total('rival'), mx = Math.max(Math.abs(me), Math.abs(ai), 1);
   const ln = (a, b, c = '') => `<div class="ln num ${c}"><span>${a}</span><span>${b}</span></div>`;
-  let mi = 0; s.miss.forEach((n, i) => { if (n > s.miss[mi]) mi = i; });
+  const wb = regretBox(sim, icons); let mi = 0; s.miss.forEach((n, i) => { if (n > s.miss[mi]) mi = i; });
   const why = s.lost ? `손님 ${s.cust}명 중 ${s.lost}명이 길 건너로 갔어요. ` + (s.lostQueue >= s.lostEmpty ? '계산을 오래 기다렸어요.' : '찾는 물건이 없었어요.') : `손님 ${s.cust}명을 한 명도 놓치지 않았어요.`;
   const m2 = s.miss[mi] ? (s.missBack[mi] >= s.miss[mi] / 2 ? `${j(P[mi].name, '은', '는')} 창고에 있었는데 매대에 못 올려서 ${s.miss[mi]}묶음을 놓쳤어요.` : `${j(P[mi].name, '이', '가')} 모자라 ${s.miss[mi]}묶음을 놓쳤어요.`) : '';
-  const e = $(`<div class="end"><div class="rc"><h2>${s.day + 1}일째 마감</h2><div class="d">모퉁이 편의점 · ${AREAS[sim.area].name} · ${WEATHER[s.weather].name}</div>${ln('매출', won(s.sales))}${ln('상품 원가', '−' + won(s.cogs), 's')}${s.waste ? ln(`버린 상품 ${s.wasteN}묶음`, '−' + won(s.waste), 'neg') : ''}${ln('본부 몫', '−' + won(s.royalty), 's')}${ln('임대료·전기료', '−' + won(s.fixed), 's')}${s.wage ? ln('알바 급여', '−' + won(s.wage), 's') : ''}<div class="ln tot num"><span>오늘 남긴 돈</span><b class="${s.profit < 0 ? 'neg' : 'pos'}">${swon(s.profit)}</b></div>${ln('지금 현금', won(sim.cash))}<p style="margin-top:12px">${why}${m2 ? '<br>' + m2 : ''}</p></div>
-  <div class="side"><div class="box" style="animation-delay:.35s"><h3>내 발주 판단</h3>${js.length ? js.map(o => `<div class="j"><img src="${icons[P[o.i].id]}" alt=""><div>${P[o.i].name} ${o.t}<small>추천 ${o.r} → 내 발주 ${o.q}</small></div><b class="w num ${o.won > 0 ? 'p' : o.won < 0 ? 'n' : ''}">${o.won ? swon(o.won) : ''}</b></div>`).join('') : '<div style="opacity:.85">추천대로 발주했어요. 날씨를 보고 고치면 AI와 차이가 나요.</div>'}</div>
+  const e = $(`<div class="end"><div class="rc"><h2>${s.day + 1}일째 마감</h2><div class="d">모퉁이 편의점 · ${AREAS[sim.area].name} · ${WEATHER[s.weather].name}</div>${ln('매출', won(s.sales))}${ln('상품 원가', '−' + won(s.cogs), 's')}${s.waste ? ln(`버린 상품 ${s.wasteN}묶음`, '−' + won(s.waste), 'neg') : ''}${ln('본부 몫', '−' + won(s.royalty), 's')}${ln('임대료·전기료', '−' + won(s.fixed), 's')}${s.wage ? ln('알바 급여', '−' + won(s.wage), 's') : ''}<div class="ln tot num"><span>오늘 남긴 돈</span><b class="${s.profit < 0 ? 'neg' : 'pos'}">${swon(s.profit)}</b></div>${ln('지금 현금', won(sim.cash))}<p style="margin-top:12px">${why}${m2 && !wb ? '<br>' + m2 : ''}</p></div>
+  <div class="side">${wb}<div class="box" style="animation-delay:.35s"><h3>내 발주 판단</h3>${js.length ? js.map(o => `<div class="j"><img src="${icons[P[o.i].id]}" alt=""><div>${P[o.i].name} ${o.t}<small>추천 ${o.r} → 내 발주 ${o.q}</small></div><b class="w num ${o.won > 0 ? 'p' : o.won < 0 ? 'n' : ''}">${o.won ? swon(o.won) : ''}</b></div>`).join('') : '<div style="opacity:.85">추천대로 발주했어요. 날씨를 보고 고치면 AI와 차이가 나요.</div>'}</div>
   <div class="box" style="animation-delay:.55s"><h3>닷새 동안 남긴 돈</h3><div class="duel num"><span>나</span><div class="b me"><i></i></div><span>${swon(me)}</span><span>AI</span><div class="b ai"><i></i></div><span>${swon(ai)}</span></div><p>${rivalLine(sim)}</p></div>
   <button class="go in" style="animation-delay:.75s">${sim.finished ? '최종 결과 보기' : '내일 발주하러 가기'}</button></div></div>`);
   e.querySelector('.go').onclick = onNext; root.append(e); for (let k = 0; k < 9; k++) setTimeout(() => A.play('print'), k * 90); setTimeout(() => { const b = e.querySelectorAll('.b i'); b[0].style.width = Math.max(1, me / mx * 100) + '%'; b[1].style.width = Math.max(1, ai / mx * 100) + '%'; }, 900); return e;

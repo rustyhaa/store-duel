@@ -261,8 +261,25 @@ export class World {
     g.add(mesh(new THREE.PlaneGeometry(5.6, .88), sm, 0, 3.15, 4.31, { cast: false })); const sd = mesh(new THREE.PlaneGeometry(5.6, .88), sm, -3.46, 3.15, .5, { cast: false }); sd.rotation.y = -Math.PI / 2; g.add(sd);
     const gl = new THREE.MeshStandardMaterial({ color: 0xffe9d0, roughness: .08, transparent: true, opacity: .22, depthWrite: false }); g.add(mesh(boxG(6.4, 2.6, .04), gl, 0, 1.4, 4.1, { cast: false }), mesh(boxG(.04, 2.6, 8.2), gl, -3.28, 1.4, 0, { cast: false })); for (const x of [-3.25, -2.4, -1.2, 1, 3.25]) g.add(mesh(boxG(.08, 2.7, .1), trim, x, 1.35, 4.12)); for (const z of [-4, -1.4, 1.4]) g.add(mesh(boxG(.1, 2.7, .08), trim, -3.29, 1.35, z));
     g.add(mesh(boxG(6.2, .02, 8), mat(0xe9e4dc, .4), 0, .01, 0), mesh(boxG(5.8, 1.9, .5), lit, 0, .95, -3.9, { cast: false }));
-    for (const z of [-1.9, .2]) { g.add(mesh(boxG(3.6, 1.1, .5), face, .6, .55, z)); for (let k = 0; k < 14; k++) g.add(mesh(boxG(.17, .2, .16), mat([0xd9a066, 0x8fa9c4, 0xe6d3a8, 0xa8bd94][k % 4], .6), -.95 + (k % 7) * .5, k < 7 ? 1.2 : .75, z + .28, { cast: false })); }
+    for (const z of [-1.9, .2]) { g.add(mesh(boxG(3.6, 1.1, .5), face, .6, .55, z)); for (let k = 0; k < 14; k++) { const b = mesh(boxG(.17, .2, .16), mat([0xd9a066, 0x8fa9c4, 0xe6d3a8, 0xa8bd94][k % 4], .6), -.95 + (k % 7) * .5, k < 7 ? 1.2 : .75, z + .28, { cast: false }); g.add(b); (this.rBox || (this.rBox = [])).push(b); } }
+    this.guest = []; this.botMood = 0; this.botT = 0;
     this.bot = robot(); this.bot.position.set(-2, 0, 2.6); this.bot.scale.setScalar(1.15); g.add(this.bot); g.add(mesh(rbox(1.6, .85, .5, .05), face, -1.7, .42, 3.3)); this.streak(14.6, 9, 7, 5, '#ffa868');
+  }
+  // AI 가게 손님: 들어가서 계산대 앞에 섰다가 나옴. 물건이 없으면 로봇이 고개를 숙임
+  rivalVisit(e) {
+    if (this.guest.length < (this.q === 'low' ? 1 : 2)) { const g = person(customerLook(e.look)); g.position.set(21, -.12, 6.6); this.addUmb(g, e.look); this.s.add(g); this.guest.push({ g, miss: e.miss != null, k: 0, wait: 0, path: [[14.5, 6.4], [14.5, 3.75], [13, 3.75], null, [14.5, 3.75], [14.5, 6.4], e.miss != null ? [9, 6.4] : [21, 6.6]] }); }
+    else { this.botMood = e.miss != null ? -1 : 1; this.botT = 1.2; }
+  }
+  tickRival(dt, s) {
+    for (const v of this.guest) {
+      const p = v.g.position, q = v.path[v.k]; let mv = false;
+      if (q === null) { if (!v.wait) { this.botMood = v.miss ? -1 : 1; this.botT = 1.4; } v.g.rotation.y = lerp(v.g.rotation.y, Math.PI, Math.min(1, dt * 8)); if ((v.wait += dt) > 1.5) v.k++; }
+      else if (q) { const dx = q[0] - p.x, dz = q[1] - p.z, d = Math.hypot(dx, dz); if (d < .1) v.k++; else { mv = true; const m = Math.min(d, 3.2 * dt); p.x += dx / d * m; p.z += dz / d * m; const t = Math.atan2(dx, dz) - v.g.rotation.y; v.g.rotation.y += Math.atan2(Math.sin(t), Math.cos(t)) * Math.min(1, dt * 10); } }
+      p.y = p.z > 4.4 ? -.12 : 0; const u = v.g.userData.umb; u.visible = this.w === 'rain' && p.z > 4.6; animate(v.g, dt, { moving: mv, pose: v.k > 3 && !v.miss ? 'carry' : v.k > 3 ? 'sad' : 'idle' }); if (u.visible) v.g.userData.aR.rotation.x = -2.2;
+    }
+    this.guest = this.guest.filter(v => { if (v.k < v.path.length) return true; this.s.remove(v.g); return false; });
+    if (s && this.mode === 'play') { const n = s.rivalInv.reduce((a, v) => a + v.lots.length, 0); if (n > (this.rMax || 0) || s.phase === 'prep') this.rMax = Math.max(1, n); const f = n / this.rMax, N = this.rBox.length; this.rBox.forEach((b, k) => { b.visible = (k * 11 % N) / N < f; }); } else this.rBox.forEach(b => { b.visible = true; });
+    this.botT -= dt; const on = this.botT > 0, b = this.bot; b.rotation.x = lerp(b.rotation.x, on && this.botMood < 0 ? .38 : 0, Math.min(1, dt * 8)); b.rotation.y = on ? lerp(b.rotation.y, 0, Math.min(1, dt * 8)) : Math.sin(this.time * .5) * .5; b.position.y = on && this.botMood > 0 ? Math.abs(Math.sin(this.time * 9)) * .14 : Math.abs(Math.sin(this.time * 2)) * .03;
   }
   // ---------- 차 ----------
   car(color, van) {
@@ -304,11 +321,11 @@ export class World {
   }
 
   // ---------- 매 프레임 ----------
-  setSim(sim) { this.sim = sim; for (const [, m] of this.people) this.s.remove(m); this.people.clear(); this.backBox.forEach(b => { b.visible = false; b.userData.s = 0; }); }
+  setSim(sim) { this.sim = sim; this.guest.forEach(v => this.s.remove(v.g)); this.guest = []; this.rMax = 0; for (const [, m] of this.people) this.s.remove(m); this.people.clear(); this.backBox.forEach(b => { b.visible = false; b.userData.s = 0; }); }
   setMode(m, o = {}) { this.mode = m; this.liftTo = m === 'play' ? 1 : 0; this.zoom = 1; this.pan.set(0, 0, 0); if (o.snap) this.snap = true; }
   storeCam() {
     const a = this.cam.aspect, tall = a < 1, fov = 26, az = -.58, el = tall ? .9 : .72, short = !tall && this.H < 500, w = tall ? 8.8 : 15, h = tall ? 12 : short ? 11.6 : 9.7; const t = Math.tan(fov * Math.PI / 360), d = Math.max(h / 2 / t, w / 2 / t / a) / this.zoom;
-    const at = V(CX + (tall ? 0 : .3), .5, CZ + (tall ? 1.4 : short ? -1.1 : .15)).add(this.pan); if (tall) { const m = this.manager.position; at.x = CX + clamp((m.x - CX) * .5, -1.1, 1.1) + this.pan.x; at.z = CZ + 1.4 + clamp((m.z - CZ) * .3, -.8, .8) + this.pan.z; }
+    const at = V(CX + (tall ? 0 : .3), .5, CZ + (tall ? 1.1 : short ? -1.1 : .15)).add(this.pan); if (tall) { const m = this.manager.position; at.x = CX + clamp((m.x - CX) * .5, -1.1, 1.1) + this.pan.x; at.z = CZ + 1.1 + clamp((m.z - CZ) * .3, -.8, .8) + this.pan.z; }
     return { fov, at, pos: V(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)).multiplyScalar(d).add(at) };
   }
   tickCam(dt) {
@@ -329,7 +346,7 @@ export class World {
     this.leaves.forEach((l, k) => { l.rotation.z = Math.sin(this.time * (this.w === 'rain' ? 1.8 : .9) + k) * .025; });
     this.cars.forEach(c => { c.m.position.x += c.dir * c.v * dt; if (c.m.position.x * c.dir > 48) c.m.position.x = -48 * c.dir; });
     this.tickTruck(dt); if (s) this.sync(s, dt, simDt); else this.idleTitle(dt); this.tickPass(dt); this.tickFx(dt);
-    this.bot.rotation.y = Math.sin(this.time * .5) * .5; this.bot.position.y = Math.abs(Math.sin(this.time * 2)) * .03; this.tickCam(dt);
+    this.tickRival(dt, s); this.tickCam(dt);
   }
   idleTitle(dt) { this.manager.position.set(3.9, 0, 5.4); this.manager.rotation.y = .5; animate(this.manager, dt, { pose: this.time % 7 < 1.6 ? 'happy' : 'idle' }); P.forEach(p => this.setCount(p.id, 11 - (p.i % 3), dt)); }
   tickTruck(dt) { const k = this.tk; if (!k) return; k.t += dt; const x = k.t < 1.4 ? lerp(-30, .5, 1 - Math.pow(1 - k.t / 1.4, 3)) : k.t < 4 ? .5 : .5 + Math.pow(k.t - 4, 2) * 9; this.truck.position.x = x; this.truck.position.y = -.12 + (k.t < 4 && k.t > 1.4 ? Math.abs(Math.sin(k.t * 8)) * .015 : 0);

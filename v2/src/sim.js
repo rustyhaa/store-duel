@@ -208,7 +208,7 @@ export class Sim {
   drain() { const e = this.events; this.events = []; return e; }
   newDayStats() {
     this.st = { sales: 0, cogs: 0, waste: 0, wasteN: 0, buy: 0, cust: 0, lost: 0, lostQueue: 0, lostEmpty: 0, crossIn: 0, happy: 0, served: 0,
-      sold: P.map(() => 0), want: P.map(() => 0), miss: P.map(() => 0), missBack: P.map(() => 0), wasteP: P.map(() => 0), hit: P.map(() => 0), hitWon: 0, found: [], discN: 0, invest: 0, wage: 0, combo: 0, bestCombo: 0 };
+      sold: P.map(() => 0), want: P.map(() => 0), miss: P.map(() => 0), missBack: P.map(() => 0), wasteP: P.map(() => 0), hit: P.map(() => 0), hitWon: 0, subN: P.map(() => 0), lostSum: 0, found: [], discN: 0, invest: 0, wage: 0, combo: 0, bestCombo: 0 };
   }
 
   // ---------- 밤: 발주 ----------
@@ -305,6 +305,7 @@ export class Sim {
         const r = rng(this.seed + this.day + a.t); this.rst.lost++;
         if (r() < 0.6) { const m = {}; miss.forEach(i => { m[i] = 1; }); this.arr.push({ t: this.t + 12, want: Object.keys(m).slice(0, 2).map(i => ({ i: +i, q: 1 })), cross: true, look: Math.floor(r() * 1000) }); this.arr.sort((x, y) => x.t - y.t); }
       }
+      this.emit('rival', { miss: miss.length ? miss[0] : null, look: Math.floor(a.t * 7) % 1000 });
     }
   }
 
@@ -471,7 +472,7 @@ export class Sim {
       const subs = P.filter(q => q.group === p.group && q !== p && this.inv[q.i].shelf.length), r = rng(this.seed + 's' + c.id + w.i);
       const sub = subs.length && r() < 0.45 ? subs[0] : null;
       if (!got) this.emit('miss', { id: c.id, i: w.i, back: v.back.length, ledger: v.ledger, sub: sub ? sub.i : null });
-      if (sub && !got) c.want.unshift({ i: sub.i, q: 1 });
+      if (sub && !got) { c.want.unshift({ i: sub.i, q: 1 }); this.st.subN[w.i]++; }
     }
     // 할인 스티커를 본 손님은 하나 더 집기도 함
     if (this.t >= DISC_T) { const d = P.find(q => this.inv[q.i].disc && this.inv[q.i].shelf.some(e => e <= this.day) && q.i !== w.i && !c.got.some(g => g.i === q.i) && !c.want.some(x => x.i === q.i)); if (d && !c.deal && rng(this.seed + 'k' + c.id)() < 0.7) { c.deal = true; c.want.push({ i: d.i, q: 1 }); } }
@@ -481,7 +482,7 @@ export class Sim {
   walkOut(c, why) {
     c.got.forEach(g => { this.inv[g.i].shelf.push(g.e); });
     const want = c.got.map(g => g.i); c.got = [];
-    this.st.lost++; if (why === 'queue') this.st.lostQueue++; else this.st.lostEmpty++;
+    this.st.lost++; if (why === 'queue') { this.st.lostQueue++; want.forEach(i => { this.st.lostSum += (P[i].price - P[i].cost) * PACK; }); } else this.st.lostEmpty++;
     this.st.combo = 0; c.mood = 0; c.lostWhy = why; c.state = 'gone';
     c.path = [...route(c, { x: LAYOUT.door.x, z: 4.0 }, this.up.kiosk), { x: LAYOUT.door.x, z: 6.3 }, { x: 12.8, z: 6.3 }, { x: 12.8, z: 4.3 }];
     if (!c.cross) { this.rst.crossIn++; want.forEach(i => this.rivalSell(i)); }
@@ -549,6 +550,19 @@ export class Sim {
   get finished() { return this.phase === 'done' && this.day >= this.days - 1; }
   toNight() { if (this.phase !== 'done') return; this.day++; this.up.alba = false; this.phase = 'night'; this.t = CLOSE; this.customers = []; this.queue = []; this.regs = {}; this.alba = null; }
 
+  // AI보다 덜 남긴 날, 가장 크게 아쉬웠던 한 가지. 대신 다른 걸 산 손님은 빼고, 본부 몫도 뺀 금액
+  regret(s = this.st) {
+    const R = this.rivalHist[this.rivalHist.length - 1], gap = R.profit - s.profit; if (gap <= 0) return null;
+    const c = [], keep = 1 - ROYALTY, W = WEATHER[s.weather];
+    P.forEach((p, i) => {
+      const m = (p.price - p.cost) * PACK * keep, lost = Math.max(0, s.miss[i] - (s.subN ? s.subN[i] : 0)), back = Math.min(lost, s.missBack[i]), short = lost - back;
+      if (short) c.push({ k: 'short', i, n: short, won: short * m, w: (W.m[p.id] || 1) > 1.3 });
+      if (back) c.push({ k: 'back', i, n: back, won: back * m });
+      if (s.wasteP[i]) c.push({ k: 'waste', i, n: s.wasteP[i], won: s.wasteP[i] * p.cost * PACK });
+    });
+    if (s.lostSum) c.push({ k: 'queue', n: s.lostQueue, won: s.lostSum * keep });
+    c.sort((a, b) => b.won - a.won); return { gap, top: c[0] || null };
+  }
   // 내 발주 판단이 어떤 결과가 됐나: 추천과 다르게 낸 품목마다 한 줄
   judge(s = this.st) {
     const out = [];

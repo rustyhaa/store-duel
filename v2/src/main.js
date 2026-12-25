@@ -42,7 +42,8 @@ function events() {
     const c = e.id && sim.customers.find(x => x.id === e.id);
     switch (e.type) {
       case 'open': A.play('bell'); hud.say('문을 열었어요.'); break;
-      case 'enter': A.play('chime'); if (e.cross) hud.bubble(e.id, '건너편엔 없더라고요', 'cross', 2.8); break;
+      case 'enter': A.play('chime'); if (e.cross) hud.bubble(e.id, c && c.want[0] ? `건너편엔 ${U.j(P[c.want[0].i].name, '이', '가')} 없더라고요` : '건너편엔 없더라고요', 'cross', 2.8); break;
+      case 'rival': world.rivalVisit(e); hud.rival(e); break;
       case 'load': A.play('load'); break;
       case 'place': { A.play('place', e.n); break; }
       case 'filled': { const q = L.bays[P[e.i].id], b = { x: q.x + q.fx * .4, z: q.z + q.fz * .4 }; world.burst(b.x, 1.3, b.z + .4, 0x9ff0c0, 8, 1.2); break; }
