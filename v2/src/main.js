@@ -1,13 +1,14 @@
 // ===== 흐름: 시작 → 밤 발주 → 새벽 입고·진열 → 낮 영업 → 마감 → (닷새) → 결과 =====
-import { Sim, P, CAP, AREAS, WEATHER, LAYOUT as L, IDX, OPEN } from './sim.js';
+import { Sim, P, CAP, AREAS, WEATHER, LAYOUT as L, IDX, OPEN, DISC_T, DISC_MIN } from './sim.js';
 import { World } from './world.js';
 import { skuIcons } from './art.js';
 import * as A from './audio.js';
 import * as U from './ui.js';
+import { Tuner, LEVELS, recall } from './tune.js';
 
 const ui = document.getElementById('ui'), fx = document.getElementById('fx'), cv = document.getElementById('gl'), Q = new URLSearchParams(location.search);
 const get = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (e) { return d; } }, set = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } };
-let world, icons, sim = null, hud = null, scene = 'title', speed = 1, paused = false, hover = null, area = get('sd2.area', 'home'), tut = get('sd2.tut', {}), acc = 0, frames = 0, ft = 0, mood = '';
+let world, icons, sim = null, hud = null, scene = 'title', speed = 1, paused = false, hover = null, area = get('sd2.area', 'home'), tut = get('sd2.tut', {}), acc = 0, tune = null, tuneS = '', mood = '';
 const clear = () => { ui.innerHTML = ''; if (hud) { hud.destroy(); hud = null; } fx.innerHTML = ''; };
 const learn = k => { if (!tut[k]) { tut[k] = 1; set('sd2.tut', tut); } };
 
@@ -54,7 +55,6 @@ function events() {
       case 'found': { const q = L.bays[P[e.i].id], b = { x: q.x + q.fx * .4, z: q.z + q.fz * .4 }; learn('ghost'); A.play('found'); world.burst(b.x, 1.4, b.z + .4, 0xffffff, 26, 2.6); hud.found(P[e.i], e.before, e.real); break; }
       case 'countOk': hud.bubble('m', `장부대로 ${e.real}묶음`); break;
       case 'disc': { const q = L.bays[P[e.i].id], b = { x: q.x + q.fx * .4, z: q.z + q.fz * .4 }; A.play('buy'); world.burst(b.x, 1.7, b.z + .3, 0xf6c445, 14, 1.8); hud.say(`${P[e.i].name}에 30% 할인 스티커를 붙였어요.`); break; }
-      case 'alba': hud.say('알바가 계산을 도우러 왔어요.'); break;
       case 'close': A.play('bell'); hud.say('문을 닫았어요. 남은 손님까지 계산해요.'); break;
       case 'dayEnd': dayEnd(); return;
     }
@@ -62,13 +62,13 @@ function events() {
 }
 // 처음 하는 일만 그때그때 한 줄로 알려 줌
 function coach() {
-  let t = '', g = null; const m = sim.manager, idle = !m.cur || m.cur.type !== 'shelf', ex = sim.expiring().filter(i => sim.inv[i].shelf.length);
+  let t = '', g = null; const m = sim.manager, idle = !m.cur || m.cur.type !== 'shelf', ex = sim.expiring().filter(i => sim.inv[i].shelf.length >= DISC_MIN);
   const gh = P.find(p => !sim.inv[p.i].shelf.length && !sim.inv[p.i].back.length && sim.book(p.i) > 0);
   if (!tut.fill && (!world.tk || world.tk.t > 3)) { const f = P.filter(p => sim.inv[p.i].back.length).sort((a, b) => sim.inv[a.i].shelf.length - sim.inv[b.i].shelf.length)[0]; if (f) { g = f.i; t = '물건이 창고에 왔어요. <em>매대를 누르면</em> 점장이 가져다 채워요.'; } }
   else if (tut.fill && !tut.queue && sim.phase === 'prep') t = '여러 매대를 <em>차례로 눌러</em> 두면 순서대로 채워요.';
   else if (tut.fill && !tut.pay && sim.phase === 'open' && sim.day === 0 && sim.t < 11 * 60) t = '손이 비면 점장이 알아서 계산해요. 급하면 <em>계산대를 눌러요</em>.';
   else if (!tut.ghost && gh && idle) { g = gh.i; t = `장부엔 ${sim.book(gh.i)}묶음인데 매대가 비었어요. <em>눌러서 세어 보세요</em>.`; }
-  else if (!tut.disc && ex.length && sim.t > 18.3 * 60) t = '오늘까지만 파는 상품이에요. 남을 것 같으면 <em>할인 스티커</em>를 붙여요.';
+  else if (!tut.disc && ex.length && sim.t > DISC_T) t = '오늘까지만 팔아요. 많이 남은 것만 <em>할인</em>해요.';
   if (tut.fill && !tut.queue && sim.phase === 'open') learn('queue'); if (!tut.pay && sim.t > 11 * 60) learn('pay');
   hud.coach(t); return g;
 }
@@ -104,15 +104,16 @@ function tick(dt) {
 }
 function loop(t) {
   requestAnimationFrame(loop); const raw = (t - last) / 1000; last = t; if (window.__manual) return; tick(Math.min(.05, Math.max(0, raw))); world.render();
-  // 기기가 힘들어하면 화질을 한 단계씩 낮춤
-  if (raw < .5) { ft += raw; if (++frames >= 90) { const f = frames / ft; frames = ft = 0; if (f < 34 && !Q.get('q')) { if (world.q !== 'low') world.setQuality(world.q === 'high' ? 'mid' : 'low'); else if (f < 26 && !world.thin) { world.thin = .75; world.resize(world.W, world.H); } } } }
+  // 기기가 힘들어하면 화질을 한 단계씩 낮추고, 맞춘 화질은 기억해 다음에 바로 씀
+  if (tune) { if (scene !== tuneS) { tuneS = scene; tune.rest(1.5); } const l = tune.frame(raw); if (l !== null) { level(l); set('sd2.q', { lv: l, at: Date.now(), off: tune.off }); } }
 }
+const level = l => { const [q, k] = LEVELS[l]; world.thin = k; if (world.q !== q) world.setQuality(q); else world.resize(world.W, world.H); };
 async function boot() {
   const ld = U.$('<div class="load"><b>STORE DUEL</b><span>가게 불을 켜는 중이에요</span></div>'); ui.append(ld);
   try { await Promise.all([document.fonts.load('16px Pretendard', '가'), document.fonts.load('bold 16px Pretendard', '가')]); } catch (e) { }
   await new Promise(r => setTimeout(r, 30)); if (get('sd2.mute', '')) A.mute(true);
   try {
-    icons = skuIcons(); const touch = matchMedia('(pointer:coarse)').matches; world = new World(cv, Q.get('q') || (touch ? 'mid' : 'high'));
+    icons = skuIcons(); const touch = matchMedia('(pointer:coarse)').matches; const was = recall(get('sd2.q', null), Date.now(), touch ? 1 : 0), lv = was.lv; world = new World(cv, Q.get('q') || LEVELS[lv][0]); if (!Q.get('q')) { world.thin = LEVELS[lv][1]; tune = new Tuner(was); }
   } catch (e) { console.error(e); ld.innerHTML = '<b>3D를 켤 수 없어요</b><span>이 브라우저에서는 WebGL이 꺼져 있어요. <a href="../game/" style="color:#7be3a6">2D판 하기</a></span>'; return; }
   const fit = () => world.resize(innerWidth, innerHeight); fit(); addEventListener('resize', fit); addEventListener('orientationchange', () => setTimeout(fit, 350)); cv.addEventListener('webglcontextrestored', () => { world.env(); world.setQuality(world.q); }); toTitle(); world.update(.016, 0); world.render(); ui.append(ld); setTimeout(() => { ld.style.opacity = 0; setTimeout(() => ld.remove(), 650); }, 150); requestAnimationFrame(t => { last = t; loop(t); });
   window.__sd = { get sim() { return sim; }, get scene() { return scene; }, get night() { return night; }, world, tick, P, L, tapShelf };

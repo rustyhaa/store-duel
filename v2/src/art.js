@@ -166,7 +166,6 @@ export function person(o) {
 function shoeG() { return G('shoe', () => { const s = new THREE.SphereGeometry(.08, 12, 8); s.scale(.9, .6, 1.35); return s; }); }
 export function customerLook(n) { const p = (a, k) => a[(n >> k) % a.length]; return { skin: p(SKINS, 0), hair: p(HAIRS, 2), top: p(TOPS, 1), bot: p(BOTS, 3), style: n % 3, glasses: n % 7 === 0, bag: n % 4 === 0 ? TOPS[(n + 3) % TOPS.length] : null }; }
 export const MANAGER = { skin: SKINS[0], hair: 0x4a332a, top: 0xf7f3ea, bot: 0x33363f, apron: true, cap: true, style: 0 };
-export const ALBA = { skin: SKINS[1], hair: 0x6b4a36, top: 0xf7f3ea, bot: 0x4d4a50, apron: true, style: 1 };
 export function robot() {   // 길 건너 AI 점장
   const g = new THREE.Group(), w = mat(0xf0eee9, .35, .1), o = mat(COL.orange, .5), k = mat(0x23242a, .2);
   g.add(mesh(cyl(.2, .27, .45), w, 0, .42, 0), mesh(cyl(.272, .272, .07), o, 0, .3, 0), mesh(rbox(.62, .46, .42, .15, 4), w, 0, .95, 0), mesh(rbox(.5, .3, .06, .06, 3), k, 0, .95, .2));

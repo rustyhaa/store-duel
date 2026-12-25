@@ -9,7 +9,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { P, CAP, LAYOUT as L, OPEN } from './sim.js';
-import { COL, mat, mesh, rbox, boxG, cyl, sph, canvasTex, sku, person, animate, customerLook, MANAGER, ALBA, robot, boxMesh, bake, drop } from './art.js';
+import { COL, mat, mesh, rbox, boxG, cyl, sph, canvasTex, sku, person, animate, customerLook, MANAGER, robot, boxMesh, bake, drop } from './art.js';
 
 const X0 = L.x0, X1 = L.x1, Z0 = L.z0, Z1 = L.z1, W = X1 - X0, D = Z1 - Z0, CX = (X0 + X1) / 2, CZ = (Z0 + Z1) / 2, DX = L.door.x;   // 매장 크기
 const V = (x, y, z) => new THREE.Vector3(x, y, z), lerp = (a, b, k) => a + (b - a) * k, clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
@@ -80,15 +80,15 @@ export class World {
     s.fog = new THREE.Fog(0xffffff, 40, 110);
     this.buildLights(); this.buildSky(); this.buildStreet(); this.buildWet(); this.buildStore(); this.buildFixtures(); this.buildRival(); this.buildVehicles(); this.buildWeather(); this.buildFx(); this.bakeAll();
     this.people = new Map(); this.pass = [];
-    this.manager = person(MANAGER); s.add(this.manager); this.albaM = person(ALBA); this.albaM.visible = false; s.add(this.albaM);
+    this.manager = person(MANAGER); s.add(this.manager);
     this.camPos = V(-5, 2.4, 19); this.camAt = V(5, 2.2, 2); this.camFov = 34; this.zoom = 1; this.pan = V(0, 0, 0); this.shake = 0; this.lift = 0; this.liftT = 0;
     this.cam.position.copy(this.camPos); this.setQuality(q);
   }
   bakeAll() {   // 다 지은 뒤 한 번만: 움직이는 것만 남기고 합침
-    const show = [this.kioskM, this.neon]; show.forEach(o => { o.visible = true; bake(o); }); this.doors.forEach(d => bake(d)); bake(this.gate); bake(this.roof); bake(this.cart); this.cars.forEach(c => bake(c.m)); bake(this.truck); this.leaves.forEach(t => bake(t));
+    this.neon.visible = true; bake(this.neon); this.doors.forEach(d => bake(d)); bake(this.gate); bake(this.roof); bake(this.cart); this.cars.forEach(c => bake(c.m)); bake(this.truck); this.leaves.forEach(t => bake(t));
     // AI 가게 진열: 한 번에 그리고, 남은 수만큼만 보이게 함
     { const N = this.rBox.length, im = this.rIm = new THREE.InstancedMesh(boxG(.17, .2, .16), new THREE.MeshStandardMaterial({ roughness: .6 }), N), at = this.rBox.map((b, k) => [b, k * 11 % N]).sort((a, b) => a[1] - b[1]); at.forEach(([b], k) => { b.updateMatrix(); im.setMatrixAt(k, b.matrix); im.setColorAt(k, b.material.color); this.rival.remove(b); }); im.receiveShadow = true; this.rival.add(im); }
-    const keep = Object.values(this.bay).flatMap(b => [b.im, b.ring, b.disc]); bake(this.store, [...show, ...this.doors, this.gate, ...this.backBox, ...keep]); show.forEach(o => { o.visible = false; }); bake(this.street, this.leaves); bake(this.rival, [this.bot, this.rIm]);
+    const keep = Object.values(this.bay).flatMap(b => [b.im, b.ring, b.disc]); bake(this.store, [this.neon, ...this.doors, this.gate, ...this.backBox, ...keep]); this.neon.visible = false; bake(this.street, this.leaves); bake(this.rival, [this.bot, this.rIm]);
     // 가까운 가게부터 그리고 거리·하늘은 나중에: 가려질 곳을 두 번 칠하지 않음
     this.street.children.forEach(m => { m.renderOrder = 2; }); this.leaves.forEach(t => t.children.forEach(m => { m.renderOrder = 0; })); this.rival.children.forEach(m => { if (m.material && !m.material.transparent) m.renderOrder = 1; }); this.store.children.forEach(m => { if (m.material && m.material.map && !m.material.transparent) m.renderOrder = 1; }); this.skyE.renderOrder = 3;
   }
@@ -207,10 +207,9 @@ export class World {
     desk(C.x1 - T, C.z0, C.x1, C.z1); desk(C.x0, C.z0, C.x0 + T, C.z1); desk(C.x0 + T, C.z1 - T, C.x1 - T, C.z1); desk(C.x0 + T, C.z0, C.gate[0], C.z0 + T); desk(C.gate[1], C.z0, C.x1 - T, C.z0 + T);
     const gm = mat(COL.green, .5), cd = C.z1 - C.z0, cw = C.x1 - C.x0; ctr.add(mesh(boxG(.02, .1, cd - .1), gm, C.x1 + .01, .6, C.z0 + cd / 2, { cast: false }), mesh(boxG(.02, .1, cd - .1), gm, C.x0 - .01, .6, C.z0 + cd / 2, { cast: false }), mesh(boxG(cw - .1, .1, .02), gm, C.x0 + cw / 2, .6, C.z1 + .01, { cast: false }));
     { const w = C.gate[1] - C.gate[0], q = this.gate = new THREE.Group(); q.position.set(C.gate[0], 0, C.z0 + T / 2); q.add(mesh(rbox(w, .84, T - .06, .03), white, w / 2, .42, 0), mesh(rbox(w + .02, .06, T + .05, .02), top2, w / 2, .86, 0), mesh(boxG(w - .06, .1, .02), gm, w / 2, .6, -T / 2 + .02, { cast: false })); ctr.add(q); this.gateO = 0; }   // 쪽문: 직원이 지날 때만 열림
-    const scr = this.em(0x9fe3bd, 1.6, .7); for (const z of [C.staff.z, C.alba.z]) { const p = new THREE.Group(); p.position.set(C.x1 - .27, .86, z); p.rotation.y = -Math.PI / 2; p.add(mesh(rbox(.34, .26, .04, .02), trim, 0, .3, -.06, { rx: -.2 }), mesh(boxG(.29, .2, .01), scr, 0, .3, -.034, { rx: -.2, cast: false }), mesh(cyl(.03, .05, .16), trim, 0, .1, -.05), mesh(rbox(.38, .08, .32, .02), mat(0x4a4d55, .5), 0, .05, 0)); ctr.add(p); }
+    const scr = this.em(0x9fe3bd, 1.6, .7); for (const z of [C.staff.z, 2.7]) { const p = new THREE.Group(); p.position.set(C.x1 - .27, .86, z); p.rotation.y = -Math.PI / 2; p.add(mesh(rbox(.34, .26, .04, .02), trim, 0, .3, -.06, { rx: -.2 }), mesh(boxG(.29, .2, .01), scr, 0, .3, -.034, { rx: -.2, cast: false }), mesh(cyl(.03, .05, .16), trim, 0, .1, -.05), mesh(rbox(.38, .08, .32, .02), mat(0x4a4d55, .5), 0, .05, 0)); ctr.add(p); }
     { const h = new THREE.Group(); h.position.set(C.x1 - .95, .88, C.z1 - .25); h.add(mesh(rbox(.56, .46, .4, .04), mat(0x3a3d45, .4), 0, .23, 0), mesh(boxG(.46, .32, .01), this.em(0xffc27a, 2.2, 1.1), 0, .24, .202, { cast: false })); for (let k = 0; k < 6; k++) h.add(mesh(sph(.055, 10, 8), mat(0xfff4e0, .7), -.14 + (k % 3) * .14, .13 + Math.floor(k / 3) * .15, .21, { cast: false })); ctr.add(h); }   // 호빵 온장고
     [0xe3c9a6, 0x8fa9c4, 0xd98f7a, 0xa8bd94, 0xf0d27a].forEach((c, k) => ctr.add(mesh(rbox(.26, .16 + (k % 2) * .06, .26, .02), mat(c, .6), C.x0 + .26, .96 + (k % 2) * .03, C.z0 + .35 + k * .38)));   // 껌·사탕 통
-    this.kioskM = new THREE.Group(); this.kioskM.position.set(L.kiosk.x, 0, L.kiosk.z); this.kioskM.add(mesh(rbox(.5, 1.05, .4, .05), mat(0xf7f4ee, .4), 0, .52, 0), mesh(rbox(.5, .62, .06, .03), trim, 0, 1.35, .05, { rx: -.15 }), mesh(boxG(.42, .52, .01), scr, 0, 1.35, .088, { rx: -.15, cast: false })); this.kioskM.rotation.y = Math.PI; this.kioskM.visible = false; g.add(this.kioskM);
     // 천장등(발광 띠)과 지붕·간판: 시작할 때 위로 들려 올라감
     const roof = this.roof = new THREE.Group(); this.s.add(roof); const rm = mat(0x8f8b88, .9), face = mat(0xefe8db, .8);
     roof.add(mesh(boxG(W + .6, .25, D + .6), rm, CX, 3.05, CZ), mesh(boxG(W + .7, .5, .14), rm, CX, 3.35, Z0 - .25), mesh(boxG(.14, .5, D + .6), rm, X0 - .28, 3.35, CZ), mesh(rbox(1.5, .8, 1, .05), st, CX - 2.5, 3.6, -1), mesh(rbox(1.1, .7, .9, .05), st, CX + 2, 3.55, -1.4), mesh(cyl(.35, .35, .05), trim, CX - 2.5, 4.02, -1));
@@ -363,7 +362,7 @@ export class World {
   // 결과 화면: 이기면 점장이 두 팔을 들고 종이 꽃이 내림. 지면 길 건너를 바라봄
   stage(dt) {
     const on = this.mode === 'end', M = this.manager, win = this.won; this.conf.visible = on && win; if (!on) { this.endT = 0; return; } this.endT = (this.endT || 0) + dt;
-    M.position.set(4.1, -.12, 7); M.rotation.y = win ? .05 : .75; animate(M, dt, { pose: win ? (this.endT % 4.2 < 2.6 ? 'happy' : 'idle') : 'sad' }); this.hold(M, [], true); this.cart.visible = false; this.albaM.visible = false; this.mark.visible = false; this.trail.forEach(e => { e.visible = false; }); this.botMood = win ? -1 : 1; this.botT = 1;
+    M.position.set(4.1, -.12, 7); M.rotation.y = win ? .05 : .75; animate(M, dt, { pose: win ? (this.endT % 4.2 < 2.6 ? 'happy' : 'idle') : 'sad' }); this.hold(M, [], true); this.cart.visible = false; this.mark.visible = false; this.trail.forEach(e => { e.visible = false; }); this.botMood = win ? -1 : 1; this.botT = 1;
     if (win) { const d = this.dm; this.cf.forEach((q, k) => { q[1] -= q[3] * dt; if (q[1] < -.1) q[1] += 6; d.position.set(q[0] + Math.sin(this.time * 1.3 + q[4]) * .25, q[1], q[2]); d.rotation.set(this.time * 2.2 + q[4], q[4], this.time * 1.4 + k); d.scale.setScalar(1); d.updateMatrix(); this.conf.setMatrixAt(k, d.matrix); }); this.conf.instanceMatrix.needsUpdate = true; }
   }
   setCount(id, n, dt) {
@@ -385,18 +384,17 @@ export class World {
     const m = s.manager, M = this.manager, live = simDt > 0 ? dt : 0;
     P.forEach((p, i) => { this.setCount(p.id, this.mode === 'end' ? 11 - i % 3 : Math.min(CAP, s.inv[i].shelf.length), dt); const b = this.bay[p.id], empty = this.mode === 'play' && !s.inv[i].shelf.length; b.ring.material.opacity = lerp(b.ring.material.opacity, empty ? .3 + Math.sin(this.time * 4) * .14 : 0, Math.min(1, dt * 6)); b.disc.visible = s.inv[i].disc;
       const bb = this.backBox[i], on = s.inv[i].back.length > 0 && (!this.tk || bb.userData.ok || this.tk.t > 4); bb.userData.s = lerp(bb.userData.s, on ? .82 + .3 * Math.min(1, s.inv[i].back.length / 8) : 0, Math.min(1, dt * 12)); bb.visible = bb.userData.s > .03; bb.scale.setScalar(bb.userData.s); if (!on) bb.userData.ok = false; });
-    this.kioskM.visible = s.up.kiosk; this.neon.visible = s.up.sign; this.streaks[this.streaks.length - 1].visible = true;
+    this.neon.visible = s.up.sign; this.streaks[this.streaks.length - 1].visible = true;
     // 점장
     const ids = [...new Set(m.carry.map(g => P[g.i].id))], cart = s.up.cart && ids.length > 0;
     if (this.mode === 'play') { this.place(M, m, dt); animate(M, live || dt * .3, { moving: m.moving, speed: 1.25, pose: m.state === 'fill' ? 'fill' : m.state === 'count' ? 'count' : m.state === 'load' ? 'fill' : ids.length ? 'carry' : m.cur && m.cur.type === 'counter' && s.regs.m ? 'scan' : this.cheer > this.time ? 'happy' : 'idle' }); this.hold(M, cart ? [] : ids, true); }
     else if (this.mode === 'night') { M.position.set(L.counter.staff.x, 0, L.counter.staff.z); M.rotation.y = 1.2; animate(M, dt, { pose: 'scan' }); this.hold(M, [], true); }
     this.cart.visible = cart && this.mode === 'play'; if (cart) { const a = M.rotation.y; this.cart.position.set(m.x + Math.sin(a) * .62, 0, m.z + Math.cos(a) * .62); this.cart.rotation.y = a; const key = ids.join(); if (this.cart.userData.key !== key) { this.cart.userData.key = key; (this.cart.userData.b || []).forEach(b => this.cart.remove(b)); this.cart.userData.b = ids.map((id, k) => { const b = boxMesh(id, .9); b.position.set(0, .25 + k * .3, 0); this.cart.add(b); return b; }); } }
-    const al = s.alba; this.albaM.visible = !!al && this.mode === 'play'; if (al) { this.place(this.albaM, al, dt); animate(this.albaM, live || dt * .3, { moving: al.moving, pose: s.regs.alba ? 'scan' : 'idle' }); }
     // 손님
     const seen = new Set(); if (this.mode === 'play') for (const c of s.customers) { seen.add(c.id); let g = this.people.get(c.id); if (!g) { const l = customerLook(c.look); if (this.w === 'cold') l.scarf = [0xb7848c, 0x6f8fae, 0xe3c9a6][c.look % 3]; g = person(l); g.position.set(c.x, 0, c.z); g.scale.setScalar(.95 + (c.look % 5) * .025); this.addUmb(g, c.look); this.s.add(g); this.people.set(c.id, g); }
       this.place(g, c, dt); const out = c.z > 4.7 || c.x > 7.2; g.userData.umb.visible = this.w === 'rain' && out; animate(g, live || dt * .3, { moving: c.moving && simDt > 0, pose: c.got.length || g.userData.bagged ? 'carry' : g.userData.umb.visible ? 'idle' : c.state === 'gone' && c.mood === 0 ? 'sad' : 'idle' }); if (g.userData.umb.visible) g.userData.aR.rotation.x = -2.2; if (c.happy != null && !g.userData.bagged) g.userData.bagged = c.sum ? c.items || ['snack'] : null; this.hold(g, c.got.length ? c.got.map(q => P[q.i].id) : []); }
     for (const [id, g] of this.people) if (!seen.has(id)) { drop(g); this.people.delete(id); }
-    { const C = L.counter, gx = (C.gate[0] + C.gate[1]) / 2, hit = o => o && Math.hypot(o.x - gx, o.z - C.z0 - .25) < .75 && o.moving; this.gateO = lerp(this.gateO, this.mode === 'play' && (hit(m) || hit(al)) ? 1 : 0, Math.min(1, dt * 10)); this.gate.rotation.y = this.gateO * 1.5; }
+    { const C = L.counter, gx = (C.gate[0] + C.gate[1]) / 2, hit = o => o && Math.hypot(o.x - gx, o.z - C.z0 - .25) < .75 && o.moving; this.gateO = lerp(this.gateO, this.mode === 'play' && hit(m) ? 1 : 0, Math.min(1, dt * 10)); this.gate.rotation.y = this.gateO * 1.5; }
     // 자동문
     let near = M.position.distanceTo(V(DX, 0, 4.5)) < 1.4; for (const c of s.customers) if (Math.abs(c.x - DX) < .8 && Math.abs(c.z - 4.6) < 1.7) near = true; this.doorO = lerp(this.doorO, near ? 1 : 0, Math.min(1, dt * 8)); this.doors.forEach(d => { d.position.x = DX + d.userData.k * (.43 + this.doorO * .74); });
     // 가는 길 표시

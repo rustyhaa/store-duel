@@ -32,7 +32,7 @@ for (let d = 0; d < 5; d++) {
     });
     if (o.end) break; maxIn = Math.max(maxIn, o.inn);
     if (o.act) { const before = await p.evaluate(() => { const m = __sd.sim.manager; return m.tasks.length + (m.cur ? m.cur.type : ''); }); await press(o.act.x, o.act.y); taps++; const after = await p.evaluate(() => { const m = __sd.sim.manager; return { k: m.tasks.length + (m.cur ? m.cur.type : ''), i: (m.tasks.at(-1) || m.cur || {}).i }; }); if (o.act.i >= 0 && after.i !== o.act.i) { missTap++; bad.push(`${d + 1}일째 ${o.act.i}번 매대를 눌렀는데 ${after.i}번이 눌림`); } }
-    if (o.disc && o.t > 19.5) { const n = p.locator('.dis button').first(); if (await n.count()) { await n.click({ timeout: 1500 }).catch(() => { bad.push('할인 버튼이 안 눌림'); }); } }
+    if (o.disc && o.t > 20.2) { const n = p.locator('.dis button').first(); if (await n.count()) { await n.click({ timeout: 1500 }).catch(() => { bad.push('할인 버튼이 안 눌림'); }); } }
     if (o.found && snap < 9) { snap = 9; await shot(`${d + 1}c_found`); } if (snap === 0 && o.inn >= 3 && o.t > 8) { snap = 1; await fit('낮'); await shot(`${d + 1}b_day`); } if (snap === 1 && o.t > 18.8 && o.inn >= 3) { snap = 2; await shot(`${d + 1}d_eve`); }
   }
   check(await p.evaluate(() => __sd.scene) === 'end', `${d + 1}일째 마감 화면`); await p.waitForTimeout(out ? 2300 : 200); await shot(`${d + 1}e_end`);
