@@ -1,5 +1,5 @@
 // ===== 화면(DOM). 문장은 짧게, 숫자는 판단에 쓰이는 것만 =====
-import { P, PACK, CAP, DAYS, AREAS, WEATHER, UPGRADES, LAYOUT as L, SEC_PER_HOUR, OPEN, CLOSE, DISC_MIN } from './sim.js';
+import { P, PACK, CAP, DAYS, AREAS, WEATHER, UPGRADES, LAYOUT as L, SEC_PER_HOUR, OPEN, CLOSE, DISC_MIN, RENT, POWER, gain } from './sim.js';
 import * as A from './audio.js';
 export const $ = (h) => { const t = document.createElement('template'); t.innerHTML = h.trim(); return t.content.firstChild; };
 export const won = n => Math.round(n).toLocaleString('ko-KR');
@@ -18,7 +18,18 @@ export const WX = {
   heat: '<circle cx="18" cy="14" r="8" fill="#f6c445"/><path d="M7 27c2.500-3 5 3 7.500 0s5 3 7.500 0 5 3 7.500 0M10 32.500c2.500-3 5 3 7.500 0s5 3 7.500 0" stroke="#f0a24a" stroke-width="2.600" fill="none" stroke-linecap="round"/>'
 };
 export const wx = w => `<svg class="wx" viewBox="0 0 36 36">${WX[w]}</svg>`;
-export const WLINE = { sun: '맑은 날은 평소만큼 팔려요.', cloud: '흐린 날은 평소만큼 팔려요.', rain: '비가 오면 우산과 컵라면을 많이 찾고, 아이스크림은 안 나가요.', heat: '더우면 아이스크림과 탄산음료가 몇 배로 나가고, 컵라면은 줄어요.', cold: '추우면 캔커피와 컵라면을 많이 찾고, 아이스크림은 안 나가요.' };
+// 어제 이 상품에 무슨 일이 있었나. 모자란 것과 창고에서 못 꺼낸 것은 고칠 방법이 달라서 나눠 말함
+function note(s, i) {
+  if (!s) return ''; const back = Math.min(s.miss[i], s.missBack[i]), short = s.miss[i] - back, w = s.wasteP[i];
+  return short && w ? `${short} 모자람 · ${w} 버림` : short >= back && short ? `${short}묶음 모자랐어요` : back ? `<i>창고에서 </i>${back}묶음 못 꺼냈어요` : w ? `${w}묶음 버렸어요` : '';
+}
+// 예보 날씨에 평소와 크게 달라지는 상품은 하루에 몇 묶음쯤 찾는지까지. '많이'만으로는 몇 개를 시킬지 못 정함
+const WHEN = { rain: '비 오면', heat: '더우면', cold: '추우면' };
+export function wline(sim, w) {
+  const m = WEATHER[w].m, l = P.filter(p => m[p.id] >= 1.3 || m[p.id] <= .6).sort((a, b) => m[b.id] - m[a.id]).map(p => `${p.name} ${Math.max(1, Math.round(sim.demand(p, w)))}`);
+  return l.length ? `${WHEN[w]} 하루에 ${l.join(', ')}묶음쯤 찾아요.` : WLINE[w];
+}
+const WLINE = { sun: '맑은 날은 평소만큼 팔려요.', cloud: '흐린 날은 평소만큼 팔려요.' };
 
 export function title(root, { area, best, saved, onPick, onStart, onCont }) {
   const e = $(`<div class="title"><h1 class="in">STORE DUEL</h1><p class="lead in" style="animation-delay:.12s">길 건너에 AI 편의점이 생겼어요. 닷새 동안 누가 더 남길까요?</p><p class="al">${AREAS[area].line}</p><div class="pick in" style="animation-delay:.24s">${Object.entries(AREAS).map(([k, a]) => `<button class="area ${k === area ? 'on' : ''}" data-k="${k}"><b>${a.name}<i>${best[k] ? best[k].g : ''}</i></b><span>${a.line}</span></button>`).join('')}<div class="acts">${saved ? `<button class="ghost">이어 하기 · ${saved}</button>` : ''}<button class="go">가게 열기</button></div></div></div>`);
@@ -30,14 +41,14 @@ export function night(root, sim, icons, { onSend, onChange }) {
   const d = sim.day, f = sim.forecast[d], rec = sim.recommendAll(), q = rec.slice(), last = sim.hist[sim.hist.length - 1];
   while (sim.orderCost(q) > sim.cash) { let k = 0; q.forEach((n, i) => { if (n * P[i].cost > q[k] * P[k].cost) k = i; }); if (!q[k]) break; q[k]--; }
   const last1 = d === sim.days - 1, cut = rec.some((r, i) => r !== q[i]);
-  const side = $(`<div class="nside"><h2 class="in">${d ? d + '일째 밤' : '문 열기 전날 밤'}</h2><p class="in" style="animation-delay:.1s">${d === 0 ? '오늘 밤 발주한 물건이 내일 새벽에 들어와요.' : `길 건너 AI도 지금 발주 중이에요. AI는 최근 판매와 장부만 믿어요.`}</p></div>`);
-  const e = $(`<div class="night"><div class="nh"><div><h2>${d + 1}일째 발주서</h2><p>1묶음 = ${PACK}개 · 매대 한 칸에 ${CAP}묶음</p></div><div class="fc">${wx(f.w)}<div><small>내일 예보</small><b>${WEATHER[f.w].name} ${Math.round(f.p * 100)}%</b></div></div></div>
-  <div class="wl">${last1 ? '<b>마지막 날이에요. 남은 물건은 반값에 넘겨요.</b> ' : ''}${WLINE[f.w]}${cut ? ' 현금이 모자라 추천을 다 담지 못했어요.' : ''}</div><div class="rows"><div class="rh"><span></span><span>상품</span><span>어제<br><i class="x">판매</i></span><span>장부<br><i class="x">재고</i></span><span>추천</span><span>발주(묶음)</span></div></div>
+  const side = $(`<div class="nside"><h2 class="in">${d ? d + '일째 밤' : '문 열기 전날 밤'}</h2><p class="in" style="animation-delay:.1s">${d === 0 ? `오늘 밤 발주한 물건이 내일 새벽에 들어와요. ` : `길 건너 AI도 지금 발주 중이에요. AI는 최근 판매와 장부만 믿어요.`}</p></div>`);
+  const e = $(`<div class="night"><div class="nh"><div><h2>${d + 1}일째 발주서</h2><p>매대 한 칸에 ${CAP}묶음${d ? ' · 이익은 본부 몫을 뺀 돈이에요' : ''}</p></div><div class="fc">${wx(f.w)}<div><small>내일 예보</small><b>${WEATHER[f.w].name} ${Math.round(f.p * 100)}%</b></div></div></div>
+  <div class="wl">${last1 ? '<b>마지막 날이에요. 남은 물건은 반값에 넘겨요.</b> ' : ''}${wline(sim, f.w)}${d ? '' : ` 이익은 본부 몫을 뺀 돈이고, 매일 밤 임대료·전기료 ${won(RENT + POWER)}원이 또 나가요.`}${cut ? ' 현금이 모자라 추천을 다 담지 못했어요.' : ''}</div><div class="rows"><div class="rh"><span class="h1"><i>상품 · </i>1묶음(${PACK}개) 원가·이익</span><div class="ns"><span>어제<br><i class="x">판매</i></span><span>장부<br><i class="x">재고</i></span><span>추천</span></div><span>발주(묶음)</span></div></div>
   <div class="nright">${d > 0 ? '' : '<p class="tip">오늘 밤 발주한 물건이 내일 새벽에 들어와요.</p>'}${d > 0 ? `<button class="gt" aria-expanded="false"><span>가게에 투자하기</span><em></em></button><div class="grow">${Object.entries(UPGRADES).map(([k, u]) => `<button class="up1" data-k="${k}"><span>${u.name}<br><small>${u.desc}</small></span><em class="num"></em></button>`).join('')}</div>` : ''}
   <div class="nf"><div class="m num"><div><small>현금</small><b class="c"></b></div><div><small>발주 금액</small><b class="o"></b></div><div class="left"><small>남는 돈</small><b class="l"></b></div></div><button class="re">추천대로</button><button class="go">발주 보내기</button></div></div></div>`);
   const rows = e.querySelector('.rows'), rE = P.map((p, i) => {
-    const miss = last && last.miss[i], sm = miss ? `<small class="bad">${miss}묶음 놓쳤어요</small>` : `<small>${p.life === 1 ? '하루만 팔 수 있어요' : last1 ? '남으면 반값' : p.life ? p.life + '일 팔 수 있어요' : '오래 가요'}</small>`;
-    const r = $(`<div class="row"><img src="${icons[p.id]}" alt=""><div class="nm"><b>${p.name}</b>${sm}</div><span class="v num">${last ? last.sold[i] : '−'}</span><span class="v num">${sim.inv[i].ledger}</span><span class="v rec num">${rec[i]}</span><div class="st"><button aria-label="${p.name} 줄이기">−</button><b class="num"></b><button aria-label="${p.name} 늘리기">+</button></div></div>`);
+    const lf = p.life === 1 ? '하루<i>만 팔아요</i>' : p.life ? p.life + '일<i> 팔아요</i>' : '', nt = note(last, i);
+    const r = $(`<div class="row"><img src="${icons[p.id]}" alt=""><div class="nm"><b>${p.name}${lf ? `<span class="lf">${lf}</span>` : ''}</b><small class="num"><i>원가 </i>${won(p.cost * PACK)} · <i>이익 </i><u>+${won(gain(p))}</u></small></div><div class="ns num"><span class="v">${last ? last.sold[i] : '−'}</span><span class="v">${sim.inv[i].ledger}</span><span class="v rec">${rec[i]}</span>${nt ? `<em>${nt}</em>` : ''}</div><div class="st num"><button aria-label="${p.name} 줄이기">−</button><div><b></b><small></small></div><button aria-label="${p.name} 늘리기">+</button></div></div>`);
     const [m, a] = r.querySelectorAll('button'); const hold = (b, k) => { let t; const go = () => { chg(i, k); }; b.onpointerdown = ev => { ev.preventDefault(); go(); t = setTimeout(function f() { go(); t = setTimeout(f, 90); }, 380); }; b.onpointerup = b.onpointerleave = b.onpointercancel = () => clearTimeout(t); b.onkeydown = ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); ev.stopPropagation(); go(); } }; }; hold(m, -1); hold(a, 1); rows.append(r); return r;
   });
   // 가려진 상품이 있으면 몇 개 더 있는지 알려 줌
@@ -48,7 +59,7 @@ export function night(root, sim, icons, { onSend, onChange }) {
   const nf = e.querySelector('.nf'), shake = () => { nf.classList.remove('shk'); void nf.offsetWidth; nf.classList.add('shk'); A.play('no'); };
   function chg(i, k) { const n = q[i] + k; if (n < 0 || n > 24) return; if (k > 0 && sim.orderCost(q) + P[i].cost * PACK > sim.cash) return shake(); q[i] = n; A.play('tap'); draw(); }
   function draw() {
-    rE.forEach((r, i) => { r.querySelector('.st b').textContent = q[i]; r.classList.toggle('up', q[i] > rec[i]); r.classList.toggle('dn', q[i] < rec[i]); }); const o = sim.orderCost(q);
+    rE.forEach((r, i) => { r.querySelector('.st b').textContent = q[i]; r.querySelector('.st small').textContent = q[i] ? won(q[i] * P[i].cost * PACK) : ''; r.classList.toggle('up', q[i] > rec[i]); r.classList.toggle('dn', q[i] < rec[i]); }); const o = sim.orderCost(q);
     e.querySelector('.c').textContent = won(sim.cash); e.querySelector('.o').textContent = won(o); e.querySelector('.l').textContent = won(sim.cash - o); nf.classList.toggle('over', o > sim.cash); e.querySelector('.go').disabled = o > sim.cash;
     if (gt) { const n = Object.keys(UPGRADES).filter(k => sim.up[k]).length, can = Object.keys(UPGRADES).filter(k => !sim.up[k] && sim.cash - o >= UPGRADES[k].price).length; gt.querySelector('em').textContent = can ? `지금 ${can}가지 가능` : n ? `${n}가지 들여놨어요` : '돈이 모자라요'; }
     e.querySelectorAll('.up1').forEach(b => { const k = b.dataset.k, u = UPGRADES[k], on = sim.up[k]; b.classList.toggle('on', on); b.disabled = on || sim.cash - o < u.price; b.querySelector('em').textContent = on ? '들여놨어요' : won(u.price) + '원'; });

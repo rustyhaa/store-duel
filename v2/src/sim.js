@@ -13,6 +13,8 @@ export const START_CASH = 280000;
 export const RENT = 50000, POWER = 30000, ROYALTY = 0.3;   // 근거: docs/rules.md (임대료 월 150만, 전기 월 95만, 본부 몫 30%)
 export const DISC_T = 20 * 60, DISC = 0.3, DISC_MIN = 3;   // 할인은 20시부터, 매대에 3묶음 이상 남은 것만 권함(그보다 적으면 정가로 팔리는 게 나음)
 
+export const gain = p => (p.price - p.cost) * PACK * (1 - ROYALTY);   // 1묶음 팔면 남는 돈(본부 몫을 뺀 것)
+
 // life: 1 = 들어온 날 밤에 끝, null = 오래감. group: 없을 때 대신 집는 묶음
 export const P = [
   { id: 'cola',   name: '탄산음료',   price: 2000, cost: 1050, life: null, group: 'drink' },
@@ -59,7 +61,7 @@ const HOUR_WMAX = {};   // 하루 전체로 보면 base가 맞도록 나눠 주�
 // 가게 키우기: 값을 하는 두 가지만. 줄 때문에 놓치는 손님은 닷새에 한 명도 안 되어, 계산을 돕는 투자(알바·셀프 계산대)는 뺐음
 export const UPGRADES = {
   cart:  { name: '진열 카트', price: 60000,  desc: '한 번에 세 가지를 실어요' },
-  sign:  { name: '간판 교체', price: 50000,  desc: '손님이 늘어요 · 물건도 더 필요해요' }
+  sign:  { name: '간판 교체', price: 50000,  desc: '손님이 16%쯤 늘어요 · 물건도 더 필요해요' }
 };
 
 // ---------- 매장 배치 ----------
@@ -242,10 +244,11 @@ export class Sim {
     this.emit('delivery', { n: q.reduce((a, b) => a + b, 0) });
     return true;
   }
+  demand(p, w) { const W = WEATHER[w]; return AREAS[this.area].base[p.id] * (W.m[p.id] || 1) * W.traffic; }   // 그 날씨에 이 동네에서 하루에 찾는 묶음(평균)
   makeArrivals() {
     const A = AREAS[this.area], W = WEATHER[this.weather[this.day]], r = rng(this.seed + ':d' + this.day);
     this.arr = [];
-    const lam = P.map(p => A.base[p.id] * (W.m[p.id] || 1) * W.traffic);
+    const lam = P.map(p => this.demand(p, this.weather[this.day]));
     const tot = lam.reduce((a, b) => a + b, 0), n = Math.round(tot / 2.45);
     // 손님 수는 시간대 비율대로, 고르는 물건은 하루 수요를 주머니에 담아 시간에 맞게 꺼냄(하루 합계가 예상에서 크게 안 벗어남)
     const bag = lam.map(l => { const v = l * (0.88 + r() * 0.24); return Math.floor(v) + (r() < v % 1 ? 1 : 0); });
