@@ -181,3 +181,6 @@ button:focus-visible{outline:3px solid var(--y);outline-offset:2px}
 .rm i{font-style:normal;font-weight:400}.lf.bk.sr{background:var(--ink);color:#fff}@media (max-width:900px){.rm i{display:none}}
 .aut br{display:none}.strip .aut{padding:0;font-size:14px;line-height:1.25;color:#fff;background:var(--glass)}.strip .aut.on{background:var(--g)}.strip .aut br{display:block}
 @media (orientation:portrait){.job .aut{display:none}}@media (max-width:359px){.rh .h1{font-size:11px;letter-spacing:-.04em}}
+/* 즉석 코너 기계 */
+.up1.big small{color:var(--gd)}.up1.big.on small{color:inherit}
+@media (min-width:620px) and (min-height:501px) and (max-height:900px),(min-width:620px) and (orientation:portrait) and (max-height:1100px){.gt{display:flex;justify-content:space-between;align-items:center;width:100%;min-height:42px;padding:0 22px;border-radius:0;background:var(--gs);color:var(--gd);font-size:14px}.gt em{font-style:normal;font-weight:400}.gt em:after{content:' ▾'}.inv .gt em:after{content:' ▴'}.night:not(.inv) .grow{display:none}}

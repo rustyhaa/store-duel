@@ -1,5 +1,5 @@
 // ===== 흐름: 시작 → 밤 발주 → 새벽 입고·진열 → 낮 영업 → 마감 → (닷새) → 결과 =====
-import { Sim, P, gain, AREAS, WEATHER, LAYOUT as L, IDX, OPEN, DISC_T, DISC_MIN } from './sim.js';
+import { Sim, P, EXTRA, gain, AREAS, WEATHER, LAYOUT as L, IDX, OPEN, DISC_T, DISC_MIN } from './sim.js';
 import { World } from './world.js';
 import { skuIcons } from './art.js';
 import * as A from './audio.js';
@@ -26,7 +26,7 @@ function toNight() {
 let night;
 function toDay() {
   clear(); scene = 'day'; paused = false; speed = 1; world.hour = 5.2; world.setMode('play'); world.w = sim.weather[sim.day];
-  sim.autoOn = get('sd2.auto', false); hud = new U.Hud(ui, fx, sim, icons, { pause, speed: () => { speed = speed === 1 ? 2 : 1; A.play('tap'); return speed === 2; }, open: openStore, auto: () => { sim.autoOn = !sim.autoOn; set('sd2.auto', sim.autoOn); A.play('tap'); hud.say(sim.autoOn ? '점장이 알아서 채우고 도와요. 할인은 직접 붙여요.' : '이제 직접 눌러서 시켜요.'); }, disc: i => { if (sim.discount(i)) { learn('disc'); events(); } }, shelf: tapShelf, help: id => { if (!paused && sim.tapHelp(id)) { learn('help'); A.play('tap'); } }, clean: id => { if (!paused && sim.tapClean(id)) { learn('clean'); A.play('tap'); } } });
+  sim.autoOn = get('sd2.auto', false); hud = new U.Hud(ui, fx, sim, icons, { pause, speed: () => { speed = speed === 1 ? 2 : 1; A.play('tap'); return speed === 2; }, open: openStore, auto: () => { sim.autoOn = !sim.autoOn; set('sd2.auto', sim.autoOn); A.play('tap'); hud.say(sim.autoOn ? '점장이 할인까지 다 알아서 해요.' : '이제 직접 눌러서 시켜요.'); }, disc: i => { if (sim.discount(i)) { learn('disc'); events(); } }, shelf: tapShelf, help: id => { if (!paused && sim.tapHelp(id)) { learn('help'); A.play('tap'); } }, fry: () => { if (!paused && sim.tapFry()) A.play('tap'); }, clean: id => { if (!paused && sim.tapClean(id)) { learn('clean'); A.play('tap'); } } });
   world.deliver(P.map((p, i) => i).filter(i => sim.sent[i] > 0)); A.play('truck'); A.scene('day', world.w === 'rain');
   const f = sim.forecast[sim.day], w = sim.weather[sim.day]; U.banner(ui, `${sim.day + 1}일째 새벽`, sim.day === 0 ? '시간은 멈춰 있어요. 다 채우고 문을 열어요' : (f.w === w ? `예보대로 ${U.j(WEATHER[w].name, '이에요', '예요')}` : `예보가 빗나가서 ${U.j(WEATHER[w].name, '이에요', '예요')}`) + `. 오늘은 ${P[sim.promo[sim.day]].name} 1+1`);
 }
@@ -45,7 +45,7 @@ function events() {
     const c = e.id && sim.customers.find(x => x.id === e.id);
     switch (e.type) {
       case 'over': hud.say(`${P[e.i].name} ${e.n}묶음은 매대에 자리가 없어 버렸어요.`); break;
-      case 'open': A.play('bell'); hud.say('문을 열었어요.'); break;
+      case 'open': A.play('bell'); hud.say('문을 열었어요.'); if (sim.day === 2 && sim.rivalMach) hud.news(`AI 가게도 ${EXTRA[sim.rivalMach].name} 시작`); break;
       case 'enter': A.play('chime'); if (e.cross) hud.bubble(e.id, c && c.want[0] ? `건너편엔 ${U.j(P[c.want[0].i].name, '이', '가')} 없더라고요` : '건너편엔 없더라고요', 'cross', 2.8); break;
       case 'rival': world.rivalVisit(e); hud.rival(e); break;
       case 'load': A.play('load'); break;
@@ -59,6 +59,8 @@ function events() {
       case 'helped': hud.bubble(e.id, `${P[e.i].name} 좋네요`, 'cross'); break;
       case 'fetched': A.play('hit'); hud.bubble(e.id, '여기 있네요', 'cross'); break;
       case 'take': if (e.rec && c) { A.play('hit'); hud.pop('hit', `권해서 ${U.swon(gain(P[e.i]))}`, c.x, 1.9, c.z, 2); } break;
+      case 'fried': A.play('place', 6); hud.say('치킨을 튀겼어요.'); break;
+      case 'hotMiss': hud.bubble(e.id, '치킨은 다 팔렸네', 'bad'); break;
       case 'cleaned': A.play('place', 6); world.burst(e.x, .2, e.z, 0xffffff, 12, 1); break;
       case 'countOk': hud.bubble('m', `장부대로 ${e.real}묶음`); break;
       case 'disc': { const q = L.bays[P[e.i].id], b = { x: q.x + q.fx * .4, z: q.z + q.fz * .4 }; A.play('buy'); world.burst(b.x, 1.7, b.z + .3, 0xf6c445, 14, 1.8); hud.say(`${P[e.i].name}에 30% 할인 스티커를 붙였어요.`); break; }
@@ -71,7 +73,7 @@ function events() {
 function coach() {
   let t = '', g = null; const m = sim.manager, idle = !m.cur || m.cur.type !== 'shelf', ex = sim.expiring().filter(i => sim.inv[i].shelf.length >= DISC_MIN);
   const gh = P.find(p => !sim.inv[p.i].shelf.length && !sim.inv[p.i].back.length && sim.book(p.i) > 0);
-  if (sim.autoOn) { if (!tut.disc && ex.length && sim.t > DISC_T) t = '오늘까지만 팔아요. 많이 남은 것만 <em>할인</em>해요.'; hud.coach(t); return null; }
+  if (sim.autoOn) { hud.coach(''); return null; }
   if (!tut.fill && (!world.tk || world.tk.t > 3)) { const f = P.filter(p => sim.inv[p.i].back.length).sort((a, b) => sim.inv[a.i].shelf.length - sim.inv[b.i].shelf.length)[0]; if (f) { g = f.i; t = '새로 온 상자예요. <em>매대를 누르면</em> 점장이 올려요.'; } }
   else if (tut.fill && !tut.open && sim.phase === 'prep' && !sim.toFill.length && idle) t = '다 채웠어요. 이제 <em>문을 열어요</em>.';
   else if (tut.fill && !tut.queue && sim.phase === 'prep') t = '여러 매대를 <em>차례로 눌러</em> 두면 순서대로 채워요.';
@@ -101,7 +103,7 @@ cv.addEventListener('pointermove', e => {
   if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 14) down.drag = true; if (down && down.drag && scene === 'day' && (world.zoom > 1.03 || world.cam.aspect < 1)) { const k = 11 / world.H / world.zoom; world.pan.x = Math.max(-5, Math.min(5, down.px - (e.clientX - down.x) * k)); world.pan.z = Math.max(-3.5, Math.min(3.5, down.pz - (e.clientY - down.y) * k * 1.3)); }
   if (scene === 'day' && e.pointerType === 'mouse') { const h = world.pick(e.clientX, e.clientY); hover = h && h.type === 'shelf' ? h.i : null; cv.style.cursor = h && h.type !== 'floor' ? 'pointer' : 'default'; }
 });
-const up = e => { pts.delete(e.pointerId); if (!down || down.drag || e.type === 'pointercancel') { down = null; return; } down = null; if (scene !== 'day' || paused) return; const h = world.pick(e.clientX, e.clientY); if (!h) return; if (h.type === 'shelf') tapShelf(h.i); else if (h.type === 'counter') counter(); else { sim.tapFloor(h.x, h.z); A.play('tap'); } };
+const up = e => { pts.delete(e.pointerId); if (!down || down.drag || e.type === 'pointercancel') { down = null; return; } down = null; if (scene !== 'day' || paused) return; const h = world.pick(e.clientX, e.clientY); if (!h) return; if (h.type === 'shelf') tapShelf(h.i); else if (h.type === 'counter') counter(); else if (h.type === 'fry') { if (sim.tapFry()) A.play('tap'); } else { sim.tapFloor(h.x, h.z); A.play('tap'); } };
 cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up); cv.addEventListener('wheel', e => { if (scene === 'day') { world.zoom = Math.max(1, Math.min(2.4, world.zoom * Math.exp(-e.deltaY * .0012))); if (world.zoom < 1.03) world.pan.set(0, 0, 0); } }, { passive: true });
 addEventListener('keydown', e => { if (e.repeat || scene !== 'day' || e.target.closest && e.target.closest('button') && e.key !== 'Escape') return; if (e.key === ' ' || e.key === 'Escape') { e.preventDefault(); pause(); } else if (e.key === 'c' || e.key === 'C' || e.key === 'ㅊ') counter(); else if (e.key === 'Enter') openStore(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden && scene === 'day' && !paused) pause(); A.sleep(document.hidden); });

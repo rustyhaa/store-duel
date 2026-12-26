@@ -87,10 +87,10 @@ export class World {
     this.cam.position.copy(this.camPos); this.setQuality(q);
   }
   bakeAll() {   // 다 지은 뒤 한 번만: 움직이는 것만 남기고 합침
-    const buy = [this.neon, this.kiosk, this.cctv]; buy.forEach(v => { v.visible = true; bake(v); }); this.doors.forEach(d => bake(d)); bake(this.gate); bake(this.roof); bake(this.cart); this.cars.forEach(c => bake(c.m)); bake(this.truck); this.leaves.forEach(t => bake(t));
+    const buy = [this.neon, this.kiosk, this.cctv, this.cof, this.fryer, ...this.hotP], deco = [this.wave, this.pot]; deco.forEach(v => bake(v)); buy.forEach(v => { v.visible = true; bake(v); }); this.doors.forEach(d => bake(d)); bake(this.gate); bake(this.roof); bake(this.cart); this.cars.forEach(c => bake(c.m)); bake(this.truck); this.leaves.forEach(t => bake(t));
     // AI 가게 진열: 한 번에 그리고, 남은 수만큼만 보이게 함
     { const N = this.rBox.length, im = this.rIm = new THREE.InstancedMesh(boxG(.17, .2, .16), new THREE.MeshStandardMaterial({ roughness: .6 }), N), at = this.rBox.map((b, k) => [b, k * 11 % N]).sort((a, b) => a[1] - b[1]); at.forEach(([b], k) => { b.updateMatrix(); im.setMatrixAt(k, b.matrix); im.setColorAt(k, b.material.color); this.rival.remove(b); }); im.receiveShadow = true; this.rival.add(im); }
-    const keep = Object.values(this.bay).flatMap(b => [b.im, b.ring, b.disc, b.ev]); bake(this.store, [...buy, ...this.doors, this.gate, ...this.backBox, ...keep]); buy.forEach(v => { v.visible = false; }); bake(this.street, this.leaves); bake(this.rival, [this.bot, this.rIm]);
+    const keep = Object.values(this.bay).flatMap(b => [b.im, b.ring, b.disc, b.ev]); bake(this.store, [...buy, ...deco, ...this.doors, this.gate, ...this.backBox, ...keep]); buy.forEach(v => { v.visible = false; }); bake(this.street, this.leaves); bake(this.rival, [this.bot, this.rIm]);
     // 가까운 가게부터 그리고 거리·하늘은 나중에: 가려질 곳을 두 번 칠하지 않음
     this.street.children.forEach(m => { m.renderOrder = 2; }); this.leaves.forEach(t => t.children.forEach(m => { m.renderOrder = 0; })); this.rival.children.forEach(m => { if (m.material && !m.material.transparent) m.renderOrder = 1; }); this.store.children.forEach(m => { if (m.material && m.material.map && !m.material.transparent) m.renderOrder = 1; }); this.skyE.renderOrder = 3;
   }
@@ -229,7 +229,16 @@ export class World {
     neon.add(mesh(cyl(.06, .06, 3.2), trim, 0, 1.5, 0), mesh(rbox(1.3, 1.3, .22, .08), nm, 0, 3.1, 0)); neon.position.set(6.4, -.1, 5.5); neon.visible = false; g.add(neon); this.streak(6.4, 6.6, 2, 2.6, '#8ff0b8');
     // 커피·전자레인지대, 바깥 파라솔: 장식
     const wd = mat(COL.wood, .55), gr = mat(COL.green, .6);
-    { const M = L.micro, k = new THREE.Group(); k.position.set(M.x, 0, M.z); k.rotation.y = Math.PI / 2; k.add(mesh(rbox(M.d, .86, M.w, .03), mat(0xe6e0d4, .5), 0, .43, 0), mesh(rbox(M.d + .04, .05, M.w + .04, .02), wd, 0, .88, 0), mesh(rbox(.52, .32, .4, .03), trim, .24, 1.07, 0), mesh(boxG(.3, .2, .01), this.em(0xffd9a0, .9, .5), .18, 1.07, .205, { cast: false }), mesh(rbox(.34, .5, .4, .03), mat(0x4a4d55, .4), -.3, 1.16, 0), mesh(cyl(.05, .04, .1, 12), mat(0xffffff, .6), -.3, .96, .24)); g.add(k); }
+    { const M = L.micro, k = new THREE.Group(); k.position.set(M.x, 0, M.z); k.rotation.y = Math.PI / 2; k.add(mesh(rbox(M.d, .86, M.w, .03), mat(0xe6e0d4, .5), 0, .43, 0), mesh(rbox(M.d + .04, .05, M.w + .04, .02), wd, 0, .88, 0));
+      const grp = (...m) => { const q = new THREE.Group(); q.position.copy(k.position); q.rotation.y = k.rotation.y; q.add(...m); g.add(q); return q; }, wh = mat(0xf4f1ea, .4), warm = this.em(0xffc46b, 1.6, 1);
+      this.wave = grp(mesh(rbox(.52, .32, .4, .03), trim, .24, 1.07, 0), mesh(boxG(.3, .2, .01), this.em(0xffd9a0, .9, .5), .18, 1.07, .205, { cast: false }));   // 전자레인지
+      this.pot = grp(mesh(rbox(.34, .3, .4, .03), mat(0x4a4d55, .4), -.3, 1.06, 0));   // 온수통
+      // 원두커피 기계: 큰 본체, 화면, 추출구, 컵, 원두통
+      this.cof = grp(mesh(rbox(.46, .62, .44, .04), mat(0x2b2f36, .35), -.29, 1.22, 0), mesh(boxG(.3, .16, .01), this.em(0x9ff0c0, 1.3, .8), -.29, 1.4, .226, { cast: false }), mesh(rbox(.2, .07, .14, .02), wh, -.29, 1.2, .24), mesh(cyl(.055, .042, .12, 14), wh, -.29, 1.02, .25), mesh(cyl(.13, .1, .2, 16), mat(0x6b4326, .5), -.29, 1.62, -.04));
+      // 치킨 진열기: 따뜻한 불빛의 유리 상자
+      this.fryer = grp(mesh(rbox(.54, .1, .46, .02), mat(0xc9cdd2, .3), .26, .95, 0), mesh(rbox(.54, .08, .14, .02), mat(0xb8442f, .45), .26, 1.45, -.16), mesh(boxG(.44, .02, .1), warm, .26, 1.4, -.15, { cast: false }), mesh(boxG(.5, .42, .02), mat(0xc9cdd2, .4), .26, 1.2, -.21), ...[-.24, .24].map(x => mesh(boxG(.02, .42, .02), trim, .26 + x, 1.2, .21)));
+      const ck = mat(0xc9772c, .7); this.hotP = Array.from({ length: 6 }, (_, n) => { const q = grp(mesh(sph(.075, 10, 8), ck, .1 + (n % 3) * .16, 1.06, n < 3 ? .1 : -.08), mesh(sph(.055, 10, 8), ck, .15 + (n % 3) * .16, 1.09, n < 3 ? .06 : -.12)); q.visible = false; return q; }); [this.wave, this.pot, this.cof, this.fryer, ...this.hotP].forEach(q => q.children.forEach(c => { c.position.x = -c.position.x; }));   // 치킨이 앞, 커피가 뒤(커피 기계가 커서 가림)
+      g.add(k); }
     for (const [x, z] of [[-3.5, 3.5], [-3.9, .4]]) { const q = new THREE.Group(), pl = mat(0xf3efe6, .5); q.position.set(x, -.12, z); q.add(mesh(cyl(.5, .5, .05, 24), pl, 0, .72, 0), mesh(cyl(.03, .03, 2.1, 8), trim, 0, 1.05, 0), mesh(cyl(.24, .28, .06, 20), trim, 0, .03, 0), mesh(new THREE.ConeGeometry(1.05, .4, 8), mat(0xe9dfca, .8), 0, 2.2, 0)); for (const a of [.4, 2.5, 4.6]) { const c = new THREE.Group(); c.add(mesh(rbox(.42, .05, .42, .02), pl, 0, .42, 0), mesh(rbox(.42, .46, .05, .02), pl, 0, .68, .2)); for (const u of [-.17, .17]) for (const v of [-.17, .17]) c.add(mesh(cyl(.02, .02, .42, 6), pl, u, .21, v)); c.position.set(Math.sin(a) * .85, 0, Math.cos(a) * .85); c.rotation.y = a; q.add(c); } g.add(q); }
     // 벽 포스터: 행사 느낌만, 글은 가게 안내
     const poster = (t1, t2, bg) => new THREE.MeshStandardMaterial({ roughness: .7, map: canvasTex(256, 340, (x, w, h) => { x.fillStyle = bg; x.fillRect(0, 0, w, h); x.fillStyle = '#fffaf0'; x.font = '700 50px Pretendard'; x.textAlign = 'center'; x.fillText(t1, w / 2, 160); x.font = '700 30px Pretendard'; x.fillText(t2, w / 2, 215); }) });
@@ -263,6 +272,7 @@ export class World {
       const st = mesh(new THREE.CircleGeometry(.2, 24), new THREE.MeshBasicMaterial({ map: this.dT || (this.dT = canvasTex(128, 128, (x) => { x.fillStyle = '#f6c445'; x.fillRect(0, 0, 128, 128); x.fillStyle = '#2b2a30'; x.font = '700 46px Pretendard'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('30%', 64, 68); })) }), 0, 0, 0, { cast: false }); st.position.set(...turn(b, w / 2 - .25, 1.95, .3)); st.rotation.y = b.th; st.visible = false; g.add(st); this.bay[p.id].disc = st;
       const e1 = mesh(rbox(.62, .3, .03, .04), new THREE.MeshBasicMaterial({ map: this.eT || (this.eT = canvasTex(256, 128, (x) => { x.fillStyle = '#f6c445'; x.fillRect(0, 0, 256, 128); x.fillStyle = '#2b2a30'; x.font = '700 84px Pretendard'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('1+1', 128, 70); })) }), 0, 0, 0, { cast: false }); e1.geometry = new THREE.PlaneGeometry(.66, .33); e1.position.set(...turn(b, 0, b.low ? 1.3 : b.kind === 'gondola' ? 1.6 : 2.0, b.kind === 'gondola' ? 0 : .5)); e1.rotation.y = b.th; e1.visible = false; g.add(e1); this.bay[p.id].ev = e1;   // 1+1 팻말
     }
+    { const M = L.micro, fh = mesh(boxG(M.w, 1.5, M.d), new THREE.MeshBasicMaterial({ visible: false }), M.x, .75, M.z, { cast: false, recv: false }); fh.userData.fry = true; g.add(fh); this.hitM.push(fh); }
     const ch = mesh(boxG(L.counter.x1 - L.counter.x0, 1.1, L.counter.z1 - L.counter.z0), new THREE.MeshBasicMaterial({ visible: false }), (L.counter.x0 + L.counter.x1) / 2, .55, (L.counter.z0 + L.counter.z1) / 2, { cast: false, recv: false }); ch.userData.counter = true; g.add(ch); this.hitM.push(ch);
     this.cart = new THREE.Group(); this.cart.add(mesh(rbox(.62, .06, .42, .02), mat(COL.green, .5), 0, .22, 0), mesh(boxG(.04, .75, .04), metal, -.28, .55, -.2), mesh(boxG(.04, .75, .04), metal, .28, .55, -.2), mesh(boxG(.6, .04, .04), metal, 0, .92, -.2)); for (const x of [-.25, .25]) for (const z of [-.15, .15]) this.cart.add(mesh(sph(.06, 10, 8), dark, x, .08, z)); this.cart.visible = false; this.s.add(this.cart);
   }
@@ -391,7 +401,7 @@ export class World {
     const m = s.manager, M = this.manager, live = simDt > 0 ? dt : 0;
     P.forEach((p, i) => { const bb = this.backBox[i], come = this.tk && this.tk.list.includes(i) && !(bb.userData.at <= this.time); this.setCount(p.id, this.mode === 'end' ? 11 - i % 3 : p.cold && come ? 0 : Math.min(CAP, Math.round(s.inv[i].shelf.length * CAP / p.cap)), dt); const b = this.bay[p.id], empty = this.mode === 'play' && !s.inv[i].shelf.length; b.ring.material.opacity = lerp(b.ring.material.opacity, empty ? .3 + Math.sin(this.time * 4) * .14 : 0, Math.min(1, dt * 6)); b.disc.visible = s.inv[i].disc; b.ev.visible = this.mode === 'play' && s.promo[s.day] === i;
       const on = !p.cold && s.inv[i].back.length > 0 && !come; bb.userData.s = lerp(bb.userData.s, on ? .82 + .3 * Math.min(1, s.inv[i].back.length / 8) : 0, Math.min(1, dt * 12)); bb.visible = bb.userData.s > .03; bb.scale.setScalar(bb.userData.s); });
-    this.kiosk.visible = s.up.kiosk; this.cctv.visible = s.up.cctv; this.alba.visible = s.up.alba && this.mode === 'play' && s.phase !== 'prep'; if (this.alba.visible) animate(this.alba, live || dt * .3, { pose: s.regs.m ? 'scan' : 'idle' });
+    this.cof.visible = s.up.coffee2; this.pot.visible = !s.up.coffee2; this.fryer.visible = s.up.fry; this.wave.visible = !s.up.fry; this.hotP.forEach((q, k) => { q.visible = s.up.fry && k < s.hot; }); this.kiosk.visible = s.up.kiosk; this.cctv.visible = s.up.cctv; this.alba.visible = s.up.alba && this.mode === 'play' && s.phase !== 'prep'; if (this.alba.visible) animate(this.alba, live || dt * .3, { pose: s.regs.m ? 'scan' : 'idle' });
     this.neon.visible = s.up.sign; this.streaks[this.streaks.length - 1].visible = true;
     // 점장
     const ids = [...new Set(m.carry.map(g => P[g.i].id))], cart = s.up.cart && ids.length > 0;
@@ -417,7 +427,7 @@ export class World {
   render() { if (this.comp) this.comp.render(); else this.r.render(this.s, this.cam); }
   project(x, y, z) { const v = this.pv || (this.pv = V()); v.set(x, y, z).project(this.cam); return { x: (v.x + 1) / 2 * this.W, y: (1 - v.y) / 2 * this.H, ok: v.z < 1 }; }
   pick(x, y) {
-    const r = this.ray || (this.ray = new THREE.Raycaster()); r.setFromCamera(new THREE.Vector2(x / this.W * 2 - 1, 1 - y / this.H * 2), this.cam); const h = r.intersectObjects(this.hitM, false)[0]; if (h) return h.object.userData.counter ? { type: 'counter' } : { type: 'shelf', i: h.object.userData.bay };
+    const r = this.ray || (this.ray = new THREE.Raycaster()); r.setFromCamera(new THREE.Vector2(x / this.W * 2 - 1, 1 - y / this.H * 2), this.cam); const h = r.intersectObjects(this.hitM, false)[0]; if (h) return h.object.userData.fry ? { type: 'fry' } : h.object.userData.counter ? { type: 'counter' } : { type: 'shelf', i: h.object.userData.bay };
     const o = r.ray.origin, d = r.ray.direction, t = -o.y / d.y, X = o.x + d.x * t, Z = o.z + d.z * t; return X > X0 && X < X1 && Z > Z0 && Z < Z1 ? { type: 'floor', x: X, z: Z } : null;
   }
 }
