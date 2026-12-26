@@ -154,3 +154,15 @@ button:focus-visible{outline:3px solid var(--y);outline-offset:2px}
 @media (max-width:339px){.nf .m b{font-size:13px;letter-spacing:-.03em}.nf .m small{font-size:11px}}
 @media (max-width:374px){.rh,.row{grid-template-columns:24px minmax(0,1fr) 78px 112px;gap:3px}.row img{width:24px}.st{grid-template-columns:34px 1fr 34px}}
 @media (max-width:339px){.row img{display:none}.row{grid-template-columns:minmax(0,1fr) 78px 108px}.rh{grid-template-columns:minmax(0,1fr) 78px 108px}.rh .h1{grid-column:1}}
+/* 문 열기: 새벽에만. 다 채우면 또렷해짐 */
+.opn{pointer-events:auto;min-width:190px;min-height:60px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;box-shadow:inset 0 -4px 0 rgba(0,0,0,.16),0 8px 28px rgba(0,0,0,.35)}.opn small{font-weight:400;font-size:13px}.opn:not(.rdy){background:var(--glass);box-shadow:0 0 0 2px var(--g)}.opn.rdy{animation:rdy 1.2s infinite}@keyframes rdy{50%{filter:brightness(1.18)}}
+/* 발주서: 창고 자리 */
+.wl{display:flex;gap:10px;align-items:center;justify-content:space-between}.rm{flex:none;background:var(--ink);color:#fff;border-radius:9px;padding:3px 9px;font-size:13px;white-space:nowrap}.rm.full{background:var(--r)}.rm.shk{animation:shk .3s}
+.grow{grid-template-columns:repeat(3,1fr);gap:7px}.up1{min-height:58px;padding:7px 10px}
+@media (max-width:619px){.opn{min-height:50px;font-size:17px;width:100%}.grow{gap:6px}.up1{min-height:56px;padding:6px 9px}}
+@media (max-width:619px){.grow{grid-template-columns:1fr 1fr}}
+@media (max-height:500px){.grow{grid-template-columns:1fr}.up1{min-height:48px}.opn{min-height:50px;min-width:160px;font-size:17px}}
+/* 큰 화면: 투자 칸을 낮게 해서 발주 목록 11줄이 다 보이게 */
+@media (min-width:620px) and (min-height:501px) and (max-height:860px){.up1.up1{min-height:44px;padding:5px 10px;display:block;position:relative;font-size:13.5px}.up1.up1 em{position:absolute;right:10px;top:5px}.grow.grow{padding-top:7px;padding-bottom:7px}.night .row{min-height:34px;padding-top:0;padding-bottom:0}.night .nh{padding-top:7px;padding-bottom:7px}.night .nf{padding-top:8px;padding-bottom:8px}}
+@media (max-height:500px){.up1.up1{min-height:44px;padding:5px 10px;display:block;position:relative}.up1.up1 em{position:absolute;right:10px;top:5px}}
+@media (min-width:620px) and (min-height:501px) and (max-height:760px){.up1.up1{min-height:40px;padding:3px 10px;line-height:1.25}.up1.up1 em{top:3px}.grow.grow{padding-top:5px;padding-bottom:5px;gap:5px}.night .nh p{display:none}.night .wl{padding-top:4px;padding-bottom:4px}}

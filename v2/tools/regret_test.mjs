@@ -1,14 +1,14 @@
 // 정산의 "이랬다면 +얼마"가 맞는지: 같은 날을 그 조언대로 다시 돌려 실제로 더 남은 돈과 견줌.  node tools/regret_test.mjs home 40
-import { Sim, P, CAP } from '../src/sim.js';
+import { Sim, P } from '../src/sim.js';
 const area = process.argv[2] || 'home', N = +process.argv[3] || 40;
 const fit = (s, q) => { while (s.orderCost(q) > s.cash) { const k = q.indexOf(Math.max(...q)); if (!q[k]) break; q[k]--; } return q; };
 function day(s, q, pace, auto) {   // auto: 이 상품만 매대가 비면 바로 채워 줌("올려 뒀다면")
-  s.sendOrder(q); let clock = 0, next = 0;
+  s.autoOpen = s.trial = true; s.sendOrder(q); let clock = 0, next = 0;
   while (s.phase !== 'done') {
-    s.update(.1); clock += .1; if (auto != null) { const v = s.inv[auto]; while (v.back.length && v.shelf.length < CAP) v.shelf.push(v.back.shift()); }
+    s.update(.1); clock += .1; if (auto != null) { const v = s.inv[auto]; while (v.back.length && v.shelf.length < P[auto].cap) v.shelf.push(v.back.shift()); }
     if (clock < next) continue; next = clock + pace; const m = s.manager, busy = m.cur && m.cur.type === 'shelf';
     if ((s.queue.some(c => c.wait > 3.5) || s.queue.length >= 3) && !busy) s.tapCounter();
-    else if (!m.tasks.length && !busy && !s.regs.m && !(s.queue.length && m.cur && m.cur.type === 'counter')) { const c = P.filter(p => s.inv[p.i].back.length && s.inv[p.i].shelf.length < CAP * .6).sort((a, b) => s.inv[a.i].shelf.length - s.inv[b.i].shelf.length || b.price - a.price)[0]; if (c) s.tapShelf(c.i); }
+    else if (!m.tasks.length && !busy && !s.regs.m && !(s.queue.length && m.cur && m.cur.type === 'counter')) { const c = P.filter(p => s.inv[p.i].back.length && s.inv[p.i].shelf.length < p.cap * (s.phase === 'prep' ? 1 : .6)).sort((a, b) => s.inv[a.i].shelf.length - s.inv[b.i].shelf.length || b.price - a.price)[0]; if (c) s.tapShelf(c.i); }
   }
 }
 const NAME = { short: '더 넣었다면', waste: '덜 넣었다면', back: '매대에 올렸다면', left: '덜 넣었다면(마지막 날)', queue: '줄' };
