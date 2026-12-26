@@ -28,7 +28,7 @@ function toDay() {
   clear(); scene = 'day'; paused = false; speed = 1; world.hour = 5.2; world.setMode('play'); world.w = sim.weather[sim.day];
   hud = new U.Hud(ui, fx, sim, icons, { pause, speed: () => { speed = speed === 1 ? 2 : 1; A.play('tap'); return speed === 2; }, open: openStore, disc: i => { if (sim.discount(i)) { learn('disc'); events(); } }, shelf: tapShelf });
   world.deliver(P.map((p, i) => i).filter(i => sim.sent[i] > 0)); A.play('truck'); A.scene('day', world.w === 'rain');
-  const f = sim.forecast[sim.day], w = sim.weather[sim.day]; U.banner(ui, `${sim.day + 1}일째 새벽`, sim.day === 0 ? '시간은 멈춰 있어요. 다 채우고 문을 열어요' : f.w === w ? `예보대로 ${U.j(WEATHER[w].name, '이에요', '예요')}` : `예보가 빗나가서 ${U.j(WEATHER[w].name, '이에요', '예요')}`);
+  const f = sim.forecast[sim.day], w = sim.weather[sim.day]; U.banner(ui, `${sim.day + 1}일째 새벽`, sim.day === 0 ? '시간은 멈춰 있어요. 다 채우고 문을 열어요' : (f.w === w ? `예보대로 ${U.j(WEATHER[w].name, '이에요', '예요')}` : `예보가 빗나가서 ${U.j(WEATHER[w].name, '이에요', '예요')}`) + `. 오늘은 ${P[sim.promo[sim.day]].name} 1+1`);
 }
 function openStore() { if (scene === 'day' && !paused && sim.open()) { learn('open'); A.play('send'); } }
 function counter() { if (sim.tapCounter() === 'alba') hud.say('계산은 알바가 하고 있어요.'); else learn('pay'); A.play('tap'); }

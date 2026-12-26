@@ -2,7 +2,8 @@
 // 쓰는 법: node tools/bots.mjs [판수] [상권]     (전에는 0.1초마다 판단하는 봇으로 재서 사람에게는 너무 어려웠음)
 import { Sim, P, AREAS, UPGRADES } from '../src/sim.js';
 const N = +process.argv[2] || 40;
-export const cut = (s, q) => { s.fitRoom(q); while (s.orderCost(q) > s.cash && Math.max(...q) > 0) { let k = 0; q.forEach((n, i) => { if (n * P[i].cost > q[k] * P[k].cost) k = i; }); q[k]--; } return q; };
+const GOOD = { home: ['sign', 'cctv'], office: ['sign', 'cctv'], campus: ['alba', 'cctv'] };   // 그 동네에서 값을 하는 투자만 고르는 사람
+export const cut = (s, q) => { s.fitRoom(q); while (s.orderCost(q) > s.budget && Math.max(...q) > 0) { let k = 0; q.forEach((n, i) => { if (n * P[i].cost > q[k] * P[k].cost) k = i; }); q[k]--; } return q; };
 export function weatherOrder(s) {   // 발주서에 보이는 것만 씀: 예보, 날씨에 찾는 양, 추천, 장부, 어제 모자란 것
   const f = s.forecast[s.day], last = s.day >= s.days - 1, h = s.hist.at(-1), up = s.up.sign ? 1.12 : 1;
   return P.map((p, i) => { const e = (s.demand(p, 'sun') * (1 - f.p) + s.demand(p, f.w) * f.p) * up + (h && h.miss[i] > h.missBack[i] ? .5 : 0), have = s.inv[i].ledger; return Math.max(0, Math.min(p.cold ? p.cap - have : 24, Math.round(e * (p.life === 1 || last ? 1.05 : 1.35) - have))); });
@@ -19,8 +20,8 @@ export function hand(s, st, dt, gap = 1.5) {
 export function play(area, seed, kind, buy = [], gap = 1.5) {
   const s = new Sim({ area, seed }), sum = k => s.hist.reduce((a, x) => a + x[k], 0); let prep = 0, short = 0;
   while (true) {
-    const ideal = kind === 'idle' || kind === 'rec' ? s.recommendAll() : s.fitRoom(weatherOrder(s)); if (s.orderCost(ideal) > s.cash) short++;
-    for (const k of kind === 'all' ? ['alba', 'sign', 'cart', 'cctv'] : buy) if (s.day && !s.up[k] && s.cash - UPGRADES[k].price > (kind === 'all' ? s.orderCost(ideal) : 0)) s.buyUpgrade(k);
+    const ideal = kind === 'idle' || kind === 'rec' ? s.recommendAll() : s.fitRoom(weatherOrder(s)); if (s.orderCost(ideal) > s.budget) short++;
+    if (s.day) for (const k of kind === 'all' ? GOOD[area] : buy) if (!s.up[k]) s.toggleUp(k);
     s.sendOrder(cut(s, ideal)); if (kind === 'idle') s.open(); const st = { c: 0, n: 2, count: kind !== 'rec' }; let k = 0;
     while (s.phase !== 'done' && k++ < 6000) { s.update(.05); if (s.phase === 'prep') prep += .05; if (kind !== 'idle') hand(s, st, .05, gap); s.events.length = 0; }
     if (s.phase !== 'done') throw new Error('하루가 안 끝남 ' + area + seed); if (s.bankrupt || s.finished) break; s.toNight();

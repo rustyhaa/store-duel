@@ -8,7 +8,8 @@ export const OPEN = 7 * 60, CLOSE = 22 * 60, PREP = 6 * 60;
 export const SEC_PER_HOUR = 4.6;  // 문 연 15시간 = 69초
 export const CAP = 12;            // 냉장·냉동 매대 한 칸. 창고가 없어 매대가 끝이고, 넘치면 버림
 export const FACE = 6;            // 상온 매대 한 칸. 나머지는 창고에 두고 낮에 채움
-export const ROOM = 10, RACK = 8; // 상온 창고 자리(묶음)와 선반을 달면 느는 자리
+export const ROOM = 12;           // 상온 창고 자리(묶음)
+export const PROMO = 2.4;         // 1+1 상품은 평소의 이만큼 찾음(두 개씩 집어 가고, 보고 들르는 손님이 조금 있음). 덤 값은 본부가 냄
 export const PATIENCE = 8;        // 계산 줄에서 기다려 주는 시간(초)
 export const LEFT = 0.5;           // 닷새째 문 닫고 남은 물건은 원가의 반값에 넘김. 안 그러면 오래 가는 상품을 끝없이 쌓는 게 늘 이득
 export const RENT = 50000, POWER = 30000, ROYALTY = 0.3;   // 근거: docs/rules.md (임대료 월 150만, 전기 월 95만, 본부 몫 30%)
@@ -34,10 +35,10 @@ P.forEach((p, i) => { p.i = i; p.cap = p.cold ? CAP : FACE; });
 export const IDX = Object.fromEntries(P.map(p => [p.id, p.i]));
 
 export const AREAS = {
-  home:   { name: '주거지', line: '퇴근길 저녁이 바빠요. 맥주와 우유가 꾸준해요.', cash: 280000, fans: 0.05,
+  home:   { name: '주거지', line: '퇴근길 저녁이 바빠요. 맥주와 우유가 꾸준해요.', cash: 280000, fans: 0.09,
     base: { cola: 4, coffee: 3, beer: 5, milk: 4, bento: 4, rice: 5, sand: 3, ramen: 4, snack: 4, ice: 3, umb: 0.5 },
     hours: [5, 6, 4, 3, 4, 6, 4, 3, 3, 4, 6, 9, 9, 7, 4] },
-  office: { name: '오피스', line: '점심 한 시간에 하루가 걸려요. 도시락과 커피가 승부예요.', cash: 350000, fans: 0.09,
+  office: { name: '오피스', line: '점심 한 시간에 하루가 걸려요. 도시락과 커피가 승부예요.', cash: 350000, fans: 0.12,
     base: { cola: 4, coffee: 7, beer: 2, milk: 2, bento: 8, rice: 6, sand: 6, ramen: 3, snack: 3, ice: 2, umb: 0.6 },
     hours: [6, 9, 5, 3, 7, 13, 8, 3, 3, 4, 4, 5, 4, 2, 1] },
   campus: { name: '대학가', line: '늦게까지 북적여요. 길 건너 AI도 여기서 제일 세요.', cash: 330000, fans: 0.06,
@@ -59,18 +60,17 @@ const HOUR_W = {
 };
 const HOUR_WMAX = {};   // 하루 전체로 보면 base가 맞도록 나눠 주는 값
 
-// 가게 키우기. 값은 살 때 현금에서 한 번만 나감. 효과는 사람 속도의 봇으로 잼(README)
+// 가게에 투자. day: 하루 비용(밤마다 쓸지 정함), 아니면 한 번 사는 값. 둘 다 남긴 돈에서 빠짐. 값은 사람 속도의 봇으로 맞춤(README)
 export const UPGRADES = {
-  cart:  { name: '진열 카트', price: 40000, desc: '세 가지를 싣고 빨리 다녀요' },
-  alba:  { name: '알바', price: 80000, desc: '계산을 도맡아요' },
-  kiosk: { name: '셀프 계산대', price: 90000, desc: '손님이 직접 계산해요' },
-  cctv:  { name: 'CCTV', price: 40000, desc: '없어지는 물건이 줄어요' },
-  rack:  { name: '창고 선반', price: 30000, desc: `창고 +${RACK}묶음 · 많이 쌓을 때만` },
-  sign:  { name: '간판 교체', price: 80000, desc: '손님이 16%쯤 늘어요' }
+  alba:  { name: '알바', price: 16000, day: true, desc: '계산을 도맡아요' },
+  kiosk: { name: '셀프 계산대', price: 12000, day: true, desc: '손님이 직접 계산해요' },
+  cctv:  { name: 'CCTV', price: 3000, day: true, desc: '없어지는 물건이 줄어요' },
+  cart:  { name: '진열 카트', price: 10000, desc: '세 가지를 싣고 빨리 다녀요' },
+  sign:  { name: '간판 교체', price: 15000, desc: '손님이 16%쯤 늘어요' }
 };
 
 // ---------- 매장 배치 ----------
-// 작은 동네 편의점 구도. 문 바로 옆 구석에 사방이 막힌 ㅁ자 계산대, 그 뒤 구석에 창고,
+// 작은 동네 편의점 구도. 문 바로 옆 구석에 벽과 앞창에 붙인 ㄱ자 계산대, 그 뒤 구석에 창고,
 // 안쪽 벽 음료 냉장고, 옆벽 신선식품, 가운데 진열대 두 줄, 앞창에 우산·아이스크림.
 // face: 매대가 보는 쪽. s = 앞창(+z), w = 매장 안쪽(-x), n = 뒤쪽(-z)
 export const LAYOUT = {
@@ -90,8 +90,8 @@ export const LAYOUT = {
     umb:    { x: 3.85, z: 4.05, w: 0.7, d: 0.6, kind: 'stand', face: 'n' }
   },
   back: { x0: -0.6, x1: 0.8, z1: -1.3, doorX: [-0.1, 0.8], doorZ: [-2.05, -1.3], spot: { x: 0.25, z: -1.95 } },   // 상온 물건만 두는 작은 창고
-  // 계산대는 바깥 테두리 x0~x1, z0~z1, 상판 폭 t. 한 사람 설 자리만. 쪽문(gate)은 안쪽
-  counter: { x0: -0.5, x1: 1.1, z0: 2.65, z1: 4.35, t: 0.4, gate: [0.05, 0.45], staff: { x: 0.25, z: 3.5 }, pay: { x: 1.5, z: 3.5 } },
+  // ㄱ자 계산대: 상판은 손님 쪽(x1)과 안쪽(z0) 두 면뿐이고, 나머지 두 면은 왼쪽 벽과 앞창이 막아 줌. 쪽문(gate)은 벽 쪽 끝
+  counter: { x0: -0.6, x1: 1.1, z0: 2.65, z1: 4.46, t: 0.42, gate: [-0.56, -0.06], staff: { x: 0.2, z: 3.6 }, pay: { x: 1.5, z: 3.6 } },
   kiosk: { x: 0.95, z: 1.5, w: 0.4, stand: { x: 1.4, z: 1.5 } },   // 셀프 계산대 자리(투자)
   micro: { x: -0.28, z: 0.95, w: 0.6, d: 1.1 },   // 커피·전자레인지대(장식)
   queue: { x: 1.9, z: 1.85, dz: -0.8 }            // 줄은 계산대에서 안쪽으로 섬. 문을 막지 않음
@@ -117,7 +117,7 @@ let grid = null;
 function buildGrid() {
   const g = new Uint8Array(GX * GZ), L = LAYOUT, R = [];
   for (const k in L.bays) { const b = L.bays[k]; const w = b.face === 'w' ? b.d : b.w, d = b.face === 'w' ? b.w : b.d; R.push([b.x - w / 2, b.z - d / 2, b.x + w / 2, b.z + d / 2]); }
-  const C = L.counter; R.push([C.x0, C.z0, C.x0 + C.t, C.z1], [C.x1 - C.t, C.z0, C.x1, C.z1], [C.x0, C.z1 - C.t, C.x1, C.z1], [C.x0, C.z0, C.gate[0], C.z0 + C.t], [C.gate[1], C.z0, C.x1, C.z0 + C.t]);
+  const C = L.counter; R.push([C.x1 - C.t, C.z0, C.x1, C.z1], [C.gate[1], C.z0, C.x1, C.z0 + C.t]);
   const B = L.back, M = L.micro, K = L.kiosk; R.push([K.x - K.w / 2, K.z - K.w / 2, K.x + K.w / 2, K.z + K.w / 2]);
   R.push([B.x1 - 0.05, L.z0, B.x1 + 0.05, B.doorZ[0]], [B.x1 - 0.05, B.doorZ[1], B.x1 + 0.05, B.z1], [B.x0, B.z1 - 0.05, B.doorX[0], B.z1 + 0.05]);   // 창고 칸막이. 문은 둘: 계산대 쪽, 냉장고 통로 쪽
   R.push([B.x0, L.z0, B.x1, L.z0 + 0.65], [M.x - M.w / 2, M.z - M.d / 2, M.x + M.w / 2, M.z + M.d / 2]);
@@ -185,7 +185,7 @@ export class Sim {
   constructor({ area = 'home', seed = 'x', days = DAYS } = {}) {
     this.area = area; this.seed = seed; this.days = days;
     this.day = 0; this.phase = 'night'; this.t = PREP; this.cash = AREAS[area].cash;
-    this.up = Object.fromEntries(Object.keys(UPGRADES).map(k => [k, false]));
+    this.up = Object.fromEntries(Object.keys(UPGRADES).map(k => [k, false])); this.own = {};   // up: 내일 쓰는 것, own: 이미 값을 치른 것(카트·간판)
     this.rating = 3.5; this.events = []; this.hist = []; this.nextId = 1;
     this.inv = P.map(() => ({ shelf: [], back: [], ledger: 0, disc: false }));
     this.rivalInv = P.map(() => ({ lots: [], ledger: 0 }));
@@ -201,6 +201,8 @@ export class Sim {
     }
     // 둘째 날엔 꼭 날씨 품목이 갈리게: 첫 판단의 맛을 일찍 보여 줌
     if (['sun', 'cloud'].includes(this.forecast[1].w)) { this.forecast[1] = { w: 'rain', p: 0.9 }; this.weather[1] = 'rain'; }
+    // 1+1 행사: 둘째 날부터 하루 한 상품. 전날 밤 발주서에 알려 줌. 오래 가고 창고를 쓰는 상품만(행사가 빗나가도 버리지 않게)
+    { const r = rng(seed + ':p'), c = ['cola', 'coffee', 'beer', 'ramen', 'snack'].map(id => IDX[id]); this.promo = [null]; for (let d = 1; d < days; d++) { let i; do i = c[Math.floor(r() * c.length)]; while (i === this.promo[d - 1]); this.promo.push(i); } }
     // 시작 재고: 오래가는 상품이 절반쯤
     const A = AREAS[area];
     P.forEach((p, i) => { if (p.life == null) { const n = p.id === 'umb' ? 2 : Math.round(A.base[p.id] * 1.1); for (let k = 0; k < n; k++) { (k < p.cap ? this.inv[i].shelf : this.inv[i].back).push(99); this.rivalInv[i].lots.push(99); } this.inv[i].ledger = n; this.rivalInv[i].ledger = n; } });
@@ -219,7 +221,7 @@ export class Sim {
   // ---------- 밤: 발주 ----------
   expect(p) {   // 최근 판매 평균(없으면 상권 평균). 날씨는 모름 — 추천의 한계이자 플레이어의 자리
     const h = this.hist.slice(-3); if (!h.length) return AREAS[this.area].base[p.id];
-    let s = 0, w = 0; h.forEach((d, k) => { const c = k + 1; s += c * (d.sold[p.i]); w += c; });
+    let s = 0, w = 0; h.forEach((d, k) => { const c = k + 1; s += c * d.sold[p.i] / (d.ev === p.i ? PROMO : 1); w += c; });   // 행사 덕에 더 팔린 몫은 빼고 셈
     return s / w;
   }
   recommend(p) {
@@ -229,20 +231,20 @@ export class Sim {
   }
   recommendAll() { return this.fitRoom(P.map(p => this.recommend(p))); }
   // 상온 창고: 매대에 다 못 올리는 묶음이 차지하는 자리. 자리보다 많이는 못 시킴
-  get room() { return ROOM + (this.up.rack ? RACK : 0); }
+  get room() { return ROOM; }
   stored(q) { return P.reduce((a, p, i) => a + (p.cold ? 0 : Math.max(0, this.inv[i].ledger + q[i] - p.cap)), 0); }
   over(q, i) { const p = P[i]; return p.cold ? Math.max(0, Math.min(q[i], this.inv[i].ledger + q[i] - p.cap)) : 0; }   // 냉장·냉동에서 자리가 없어 버릴 묶음
   fitRoom(q) { while (this.stored(q) > this.room) { let k = -1, m = 0; P.forEach((p, i) => { const o = p.cold || !q[i] ? 0 : this.inv[i].ledger + q[i] - p.cap; if (o > m) { m = o; k = i; } }); if (k < 0) break; q[k]--; } return q; }
   orderCost(q) { return q.reduce((s, n, i) => s + n * P[i].cost * PACK, 0); }
-  buyUpgrade(k) {
-    const u = UPGRADES[k]; if (this.phase !== 'night' || this.up[k] || this.cash < u.price) return false;
-    this.up[k] = true; this.cash -= u.price; this.investTonight = (this.investTonight || 0) + u.price; return true;
-  }
+  // 오늘 밤 치를 투자값: 내일 쓸 하루 비용 + 새로 사는 것
+  get investCost() { return Object.keys(UPGRADES).reduce((a, k) => a + (this.up[k] && !this.own[k] ? UPGRADES[k].price : 0), 0); }
+  get budget() { return this.cash - this.investCost; }
+  toggleUp(k) { if (this.phase !== 'night' || this.own[k] || !this.up[k] && this.budget < UPGRADES[k].price) return false; this.up[k] = !this.up[k]; return true; }
   sendOrder(q) {
-    const cost = this.orderCost(q); if (this.phase !== 'night' || cost > this.cash || !this.trial && this.stored(q) > Math.max(this.room, this.stored(q.map(() => 0)))) return false;
+    const cost = this.orderCost(q); if (this.phase !== 'night' || cost > this.budget || !this.trial && this.stored(q) > Math.max(this.room, this.stored(q.map(() => 0)))) return false;
     this.snap = this.save(); this.prepT = 0;
-    this.rec = this.recommendAll(); this.sent = q.slice(); this.cash -= cost;
-    this.newDayStats(); this.st.buy = cost; this.st.spare = this.cash; this.st.invest = this.investTonight || 0; this.investTonight = 0;
+    this.rec = this.recommendAll(); this.sent = q.slice(); const inv = this.investCost; this.cash -= cost + inv; for (const k in UPGRADES) if (this.up[k] && !UPGRADES[k].day) this.own[k] = true;
+    this.newDayStats(); this.st.buy = cost; this.st.spare = this.cash; this.st.invest = inv; this.st.ev = this.promo[this.day];
     // 어제 남은 재고 + 추천대로였다면 있었을 양 → 이걸 넘어 팔린 건 내 판단 덕
     this.baseAvail = P.map((p, i) => this.inv[i].shelf.length + this.inv[i].back.length + Math.min(q[i], this.rec[i]));
     this.orderedMore = P.map((p, i) => q[i] > this.rec[i]);
@@ -258,11 +260,12 @@ export class Sim {
     this.emit('delivery', { n: q.reduce((a, b) => a + b, 0) });
     return true;
   }
-  demand(p, w) { const W = WEATHER[w]; return AREAS[this.area].base[p.id] * (W.m[p.id] || 1) * W.traffic; }   // 그 날씨에 이 동네에서 하루에 찾는 묶음(평균)
+  usual(p, w) { const W = WEATHER[w]; return AREAS[this.area].base[p.id] * (W.m[p.id] || 1) * W.traffic; }
+  demand(p, w) { return this.usual(p, w) * (this.promo[this.day] === p.i ? PROMO : 1); }   // 그 날씨에 이 동네에서 하루에 찾는 묶음(평균)
   makeArrivals() {
     const A = AREAS[this.area], W = WEATHER[this.weather[this.day]], r = rng(this.seed + ':d' + this.day);
     this.arr = [];
-    const lam = P.map(p => this.demand(p, this.weather[this.day]));
+    const lam = P.map(p => this.usual(p, this.weather[this.day]));
     const tot = lam.reduce((a, b) => a + b, 0), n = Math.round(tot / 2.45);
     // 손님 수는 시간대 비율대로, 고르는 물건은 하루 수요를 주머니에 담아 시간에 맞게 꺼냄(하루 합계가 예상에서 크게 안 벗어남)
     const bag = lam.map(l => { const v = l * (0.88 + r() * 0.24); return Math.floor(v) + (r() < v % 1 ? 1 : 0); });
@@ -283,6 +286,10 @@ export class Sim {
     this.rivalArr = this.arr.map(a => ({ t: a.t + 5, want: a.want.map(w => ({ ...w })) }));
     // AI 가게만 가는 단골. 대학가가 가장 어렵게
     if (A.fans) { const r = rng(this.seed + ':f' + this.day), more = this.rivalArr.filter(() => r() < A.fans).map(a => ({ t: a.t + 9, want: a.want.map(w => ({ ...w })) })); this.rivalArr = this.rivalArr.concat(more).sort((x, y) => x.t - y.t); }
+    // 1+1은 우리 가게만: 찾던 손님은 두 배로 집고, 행사를 보고 들르는 손님이 조금 더 있음
+    const ev = this.promo[this.day];
+    if (ev != null) { const r = rng(this.seed + ':e' + this.day); let more = lam[ev] * (PROMO - 2); this.arr.forEach(a => a.want.forEach(w => { if (w.i === ev) { const q = Math.min(3, w.q * 2); more += w.q * 2 - q; w.q = q; } }));   // 한 사람은 3묶음까지. 넘는 몫은 다른 손님으로
+      for (let k = Math.round(more / 2 + (r() - .5) * .5); k > 0; k--) this.arr.push({ t: OPEN + 120 + r() * 11 * 60, want: [{ i: ev, q: 2 }], look: Math.floor(r() * 1000) }); }
     // 평판과 간판: 손님이 늘거나 줄어듦
     const f = (this.rating - 3.5) * 0.09 + (this.up.sign ? 0.16 : 0), extra = Math.round(n * f);
     if (extra > 0) for (let k = 0; k < extra; k++) { const src = this.arr[Math.floor(r() * this.arr.length)]; this.arr.push({ t: Math.min(CLOSE - 30, OPEN + 60 + r() * 13 * 60), want: src.want.slice(0, 2).map(w => ({ i: w.i, q: 1 })), look: Math.floor(r() * 1000) }); }
@@ -545,10 +552,11 @@ export class Sim {
       for (const lots of [v.shelf, v.back]) for (let k = lots.length - 1; k >= 0; k--) if (lots[k] <= d) { lots.splice(k, 1); n++; }
       if (n) { v.ledger -= n; s.waste += n * p.cost * PACK; s.wasteN += n; s.wasteP[i] += n; } v.disc = false;
     });
+    P.forEach((p, i) => { s.missBack[i] = Math.min(s.missBack[i], this.inv[i].shelf.length + this.inv[i].back.length); });   // 문 닫을 때까지 다 팔렸다면 못 꺼낸 게 아니라 모자랐던 것
     s.royalty = Math.round((s.sales - s.cogs) * ROYALTY); s.fixed = RENT + POWER;
     this.cash -= s.royalty + s.fixed;
     if (d >= this.days - 1) { P.forEach((p, i) => { s.leftP[i] = this.inv[i].shelf.length + this.inv[i].back.length; const w = s.leftP[i] * p.cost * PACK; s.left += w * (1 - LEFT); this.cash += w * LEFT; }); s.left = Math.round(s.left); }
-    s.profit = s.sales - s.cogs - s.waste - s.left - s.royalty - s.fixed;
+    s.profit = s.sales - s.cogs - s.waste - s.left - s.royalty - s.fixed - s.invest;
     s.day = d; s.weather = this.weather[d]; s.cash = this.cash; s.rating = this.rating; s.order = this.sent; s.rec = this.rec;
     // 길 건너 정산(인건비·임대료 같은 조건)
     const R = this.rst; let left = null;
@@ -572,8 +580,8 @@ export class Sim {
     const c = [], keep = 1 - ROYALTY, W = WEATHER[s.weather];
     P.forEach((p, i) => {
       const miss = s.miss[i], m = (p.price - p.cost) * PACK * keep - (miss ? s.subWon[i] * keep / miss : 0), back = Math.min(miss, s.missBack[i]), short = miss - back, saved = Math.min(back, s.wasteP[i]), waste = s.wasteP[i] - saved, left = Math.min(s.leftP[i], s.order[i]);
-      if (short) c.push({ k: 'short', i, n: short, won: short * m, w: (W.m[p.id] || 1) > 1.3, poor: s.spare < short * p.cost * PACK });
-      if (back) c.push({ k: 'back', i, n: back, saved, won: back * m * .6 + saved * p.cost * PACK });   // .6: 이것도 공식만으로는 부풀려짐(다시 돌려 맞춤)
+      if (short) c.push({ k: 'short', i, n: short, won: short * m, ev: s.ev === i, w: (W.m[p.id] || 1) > 1.3, poor: s.spare < short * p.cost * PACK });
+      if (back) c.push({ k: 'back', i, n: back, saved, won: back * m + saved * p.cost * PACK });
       if (waste) c.push({ k: 'waste', i, n: waste, won: waste * p.cost * PACK });
       if (left) c.push({ k: 'left', i, n: left, won: left * p.cost * PACK * (1 - LEFT) });
     });
@@ -619,15 +627,17 @@ export class Sim {
   }
 
   save() {
-    const o = {}; for (const k of ['area', 'seed', 'days', 'day', 'cash', 'up', 'rating', 'inv', 'rivalInv', 'hist', 'rivalHist', 'rivalCash', 'weather', 'forecast', 'nextId', 'phase', 'investTonight']) o[k] = this[k];
+    const o = {}; for (const k of ['area', 'seed', 'days', 'day', 'cash', 'up', 'rating', 'inv', 'rivalInv', 'hist', 'rivalHist', 'rivalCash', 'weather', 'forecast', 'nextId', 'phase', 'own']) o[k] = this[k];
     return JSON.stringify({ v: 1, o });
   }
   static load(s) {
     const j = JSON.parse(s); if (j.v !== 1) return null; const m = new Sim(j.o), old = !('alba' in j.o.up); Object.assign(m, j.o);
     // 이전 판의 저장: 없던 칸을 채우고, 새 매대·창고 규칙에 맞춰 물건을 옮김
-    if (old && m.up.kiosk) { m.cash += 130000; m.up.kiosk = false; } m.up = Object.fromEntries(Object.keys(UPGRADES).map(k => [k, !!m.up[k]]));
+    if (old && m.up.kiosk) { m.cash += 130000; m.up.kiosk = false; }
+    if (!j.o.own) { const paid = { alba: 80000, kiosk: 90000, cctv: 40000, rack: 30000 }; m.own = {}; for (const k in paid) if (m.up[k]) { m.cash += paid[k]; m.up[k] = false; } for (const k of ['cart', 'sign']) if (m.up[k]) m.own[k] = true; }   // 한 번에 사던 것이 하루 비용으로 바뀜: 냈던 값을 돌려줌
+    m.up = Object.fromEntries(Object.keys(UPGRADES).map(k => [k, !!m.up[k]]));
     P.forEach((p, i) => { const v = m.inv[i]; if (p.cold) v.shelf.push(...v.back.splice(0)); else while (v.shelf.length > p.cap) v.back.push(v.shelf.pop()); });
-    m.hist.forEach(h => { for (const k of ['subWon', 'leftP', 'overP']) if (!h[k]) h[k] = P.map(() => 0); h.left = h.left || 0; });
+    m.hist.forEach(h => { for (const k of ['subWon', 'leftP', 'overP']) if (!h[k]) h[k] = P.map(() => 0); h.left = h.left || 0; h.invest = h.invest || 0; });
     m.st = m.hist.length ? m.hist[m.hist.length - 1] : m.st; return m;
   }
 }
