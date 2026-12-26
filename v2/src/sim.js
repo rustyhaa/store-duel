@@ -13,7 +13,7 @@ export const PROMO = 2.4;         // 1+1 상품은 평소의 이만큼 찾음(�
 export const PATIENCE = 8;        // 계산 줄에서 기다려 주는 시간(초)
 export const ASK = 4.5, BROWSE = 0.3; // 말을 걸어 주길 기다리는 시간(초)과, 살 걸 다 사고 더 둘러보는 손님 비율
 export const FRY_T = 20 * 60;
-export const AUTO_GAP = 2.2;      // 오토 점장이 다음 일을 떠올리는 시간(초)
+export const AUTO_GAP = 1.5;      // 오토 점장이 다음 일을 떠올리는 시간(초)
 export const LEFT = 0.5;           // 닷새째 문 닫고 남은 물건은 원가의 반값에 넘김. 안 그러면 오래 가는 상품을 끝없이 쌓는 게 늘 이득
 export const RENT = 50000, POWER = 30000, ROYALTY = 0.3;   // 근거: docs/rules.md (임대료 월 150만, 전기 월 95만, 본부 몫 30%)
 export const DISC_T = 20 * 60, DISC = 0.3, DISC_MIN = 3;   // 할인은 20시부터, 매대에 3묶음 이상 남은 것만 권함(그보다 적으면 정가로 팔리는 게 나음)
@@ -230,11 +230,14 @@ export class Sim {
   }
 
   // ---------- 밤: 발주 ----------
-  expect(p) {   // 최근 판매 평균(없으면 상권 평균). 날씨는 모름 — 추천의 한계이자 플레이어의 자리
-    const h = this.hist.slice(-3); if (!h.length) return AREAS[this.area].base[p.id];
-    let s = 0, w = 0; h.forEach((d, k) => { const c = k + 1; s += c * d.sold[p.i] / (d.ev === p.i ? PROMO : 1); w += c; });   // 행사 덕에 더 팔린 몫은 빼고 셈
-    return s / w;
+  // 지난 하루를 '평소 판매'로 고쳐 읽음: 물건이 없어 못 판 몫은 더하고, 날씨와 1+1 덕에 튄 몫은 나눠서 뺌. AI도 같은 계산을 씀
+  plain(d, k, i, ev) { const w = WEATHER[this.weather[k]]; return (d.sold[i] + d.miss[i]) / ((w.m[P[i].id] || 1) * w.traffic * (ev === i ? PROMO : 1)); }
+  usualFrom(hist, p) {   // 최근 사흘(가까운 날을 더 봄)과 동네 평균을 섞음. 하루 우연에 덜 흔들리게
+    const n = hist.length, h = hist.slice(-3); let s = AREAS[this.area].base[p.id], w = 1;
+    h.forEach((d, k) => { s += (k + 1) * this.plain(d, n - h.length + k, p.i, d.ev); w += k + 1; }); return s / w;
   }
+  // 내일 날씨와 내일 1+1은 넣지 않음 — 플레이어가 고칠 자리
+  expect(p) { return this.usualFrom(this.hist, p); }
   recommend(p) {
     const e = this.expect(p), have = this.inv[p.i].ledger;
     const target = p.life === 1 ? e : p.life ? e * 1.4 : p.id === 'umb' ? Math.max(1, e) : e * 1.6;
@@ -327,7 +330,7 @@ export class Sim {
     // 셋째 밤에는 AI도 이 동네에서 잘 팔리는 기계를 같은 값에 들임
     if (this.day === 2 && !this.rivalMach) { const k = Object.keys(EXTRA).sort((a, b) => EXTRA[b].rate[this.area] * gain(EXTRA[b]) - EXTRA[a].rate[this.area] * gain(EXTRA[a]))[0], v = UPGRADES[k].price; if (this.rivalCash > v + 200000) { this.rivalMach = k; this.rivalCash -= v; this.rst.invest = v; } }
     const q = P.map((p, i) => {
-      const h = d.slice(-3), e = h.length ? h.reduce((s, x, k) => s + x.sold[i] * (k + 1), 0) / h.reduce((s, x, k) => s + k + 1, 0) : AREAS[this.area].base[p.id];
+      const e = this.usualFrom(d, p);
       const tgt = p.life === 1 ? e : p.life ? e * 1.4 : p.id === 'umb' ? Math.max(1, e) : e * 1.6, have = this.rivalInv[i].ledger; return Math.max(0, Math.min(p.cold ? p.cap - have : 24, Math.round(tgt - have)));
     });
     // 나와 같은 조건: 가진 돈과 창고 자리 안에서만
@@ -407,7 +410,8 @@ export class Sim {
     if (m.tasks.length || m.cur && (m.cur.type !== 'counter' || this.queue.length || this.regs.m) || !this.up.alba && this.phase === 'open' && (this.queue.length || this.regs.m)) { this.autoT = 0; return; }
     this.autoT = (this.autoT || 0) + dt; if (this.autoT < AUTO_GAP) return; this.autoT = 0;
     const held = m.carry.find(g => this.inv[g.i].shelf.length < P[g.i].cap); if (held) { this.tapShelf(held.i); return; }   // 나르다 멈춘 물건부터
-    const by = n => this.toFill.filter(i => this.inv[i].shelf.length <= n).sort((a, b) => this.inv[a].shelf.length - this.inv[b].shelf.length).slice(0, this.up.cart ? 3 : 1), go = l => { l.forEach(i => this.tapShelf(i)); return l.length; };
+    const w = this.weather[this.day], left = i => this.inv[i].shelf.length / Math.max(.3, this.demand(P[i], w));   // 오늘 찾는 양에 비해 매대가 가장 빈 것부터
+    const by = n => this.toFill.filter(i => this.inv[i].shelf.length <= n).sort((a, b) => left(a) - left(b)).slice(0, this.up.cart ? 3 : 1), go = l => { l.forEach(i => this.tapShelf(i)); return l.length; };
     if (this.phase === 'prep') { if (!go(by(99)) && !(this.wantFry && this.tapFry())) this.open(); return; }
     if (this.phase !== 'open' || go(by(1))) return;
     const u = this.customers.find(c => c.ask && !c.ask.on); if (u) this.tapHelp(u.id); else if (this.wantFry) this.tapFry(); else if (!go(by(3))) { const g = P.find(p => !this.inv[p.i].shelf.length && !this.inv[p.i].back.length && this.book(p.i) > 0); if (g) this.tapShelf(g.i); else if (this.mess.length) this.tapClean(this.mess[0].id); }
