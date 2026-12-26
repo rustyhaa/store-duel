@@ -172,3 +172,12 @@ button:focus-visible{outline:3px solid var(--y);outline-offset:2px}
 .gn{font-size:12.5px;line-height:1.35;color:var(--sub);align-self:center;padding:0 4px}
 @media (max-width:619px){.night .nh .ev{font-size:12.5px;line-height:1.3}}@media (max-width:760px){.lf.e1 i{display:none}}
 @media (max-height:500px){.night .nh .ev{display:inline-block;margin-left:10px;font-size:13px}.nh h2{display:inline-block}}
+/* 도움을 기다리는 손님, 바닥 얼룩 */
+.ask{position:absolute;left:0;top:0;pointer-events:none}.ask button{pointer-events:auto;position:relative;overflow:hidden;transform:translate(-50%,-100%);min-height:40px;padding:0 12px 3px;border-radius:13px;background:#fff;font-size:14px;white-space:nowrap;box-shadow:0 0 0 2px var(--g),0 4px 16px rgba(0,0,0,.28);animation:pop .22s}.ask button:active{transform:translate(-50%,-100%) scale(.96)}
+.ask i{position:absolute;left:0;bottom:0;height:4px;background:var(--g)}.ask.on button{background:var(--gs);color:var(--gd)}
+.ask.dirt button{transform:translate(-50%,-50%);width:42px;min-height:42px;padding:0;border-radius:50%;display:grid;place-items:center}.ask.dirt svg{width:22px;height:22px}
+/* 오토 */
+.job{display:flex;gap:8px;align-items:center;max-width:100%}.aut{pointer-events:auto;min-height:46px;padding:0 14px;border-radius:14px;background:var(--glass);color:#fff;font-size:15px;white-space:nowrap;flex:none}.aut.on{background:var(--g)}
+.rm i{font-style:normal;font-weight:400}.lf.bk.sr{background:var(--ink);color:#fff}@media (max-width:900px){.rm i{display:none}}
+.aut br{display:none}.strip .aut{padding:0;font-size:14px;line-height:1.25;color:#fff;background:var(--glass)}.strip .aut.on{background:var(--g)}.strip .aut br{display:block}
+@media (orientation:portrait){.job .aut{display:none}}@media (max-width:359px){.rh .h1{font-size:11px;letter-spacing:-.04em}}

@@ -1,5 +1,5 @@
 // ===== 흐름: 시작 → 밤 발주 → 새벽 입고·진열 → 낮 영업 → 마감 → (닷새) → 결과 =====
-import { Sim, P, AREAS, WEATHER, LAYOUT as L, IDX, OPEN, DISC_T, DISC_MIN } from './sim.js';
+import { Sim, P, gain, AREAS, WEATHER, LAYOUT as L, IDX, OPEN, DISC_T, DISC_MIN } from './sim.js';
 import { World } from './world.js';
 import { skuIcons } from './art.js';
 import * as A from './audio.js';
@@ -26,7 +26,7 @@ function toNight() {
 let night;
 function toDay() {
   clear(); scene = 'day'; paused = false; speed = 1; world.hour = 5.2; world.setMode('play'); world.w = sim.weather[sim.day];
-  hud = new U.Hud(ui, fx, sim, icons, { pause, speed: () => { speed = speed === 1 ? 2 : 1; A.play('tap'); return speed === 2; }, open: openStore, disc: i => { if (sim.discount(i)) { learn('disc'); events(); } }, shelf: tapShelf });
+  sim.autoOn = get('sd2.auto', false); hud = new U.Hud(ui, fx, sim, icons, { pause, speed: () => { speed = speed === 1 ? 2 : 1; A.play('tap'); return speed === 2; }, open: openStore, auto: () => { sim.autoOn = !sim.autoOn; set('sd2.auto', sim.autoOn); A.play('tap'); hud.say(sim.autoOn ? '점장이 알아서 채우고 도와요. 할인은 직접 붙여요.' : '이제 직접 눌러서 시켜요.'); }, disc: i => { if (sim.discount(i)) { learn('disc'); events(); } }, shelf: tapShelf, help: id => { if (!paused && sim.tapHelp(id)) { learn('help'); A.play('tap'); } }, clean: id => { if (!paused && sim.tapClean(id)) { learn('clean'); A.play('tap'); } } });
   world.deliver(P.map((p, i) => i).filter(i => sim.sent[i] > 0)); A.play('truck'); A.scene('day', world.w === 'rain');
   const f = sim.forecast[sim.day], w = sim.weather[sim.day]; U.banner(ui, `${sim.day + 1}일째 새벽`, sim.day === 0 ? '시간은 멈춰 있어요. 다 채우고 문을 열어요' : (f.w === w ? `예보대로 ${U.j(WEATHER[w].name, '이에요', '예요')}` : `예보가 빗나가서 ${U.j(WEATHER[w].name, '이에요', '예요')}`) + `. 오늘은 ${P[sim.promo[sim.day]].name} 1+1`);
 }
@@ -51,11 +51,15 @@ function events() {
       case 'load': A.play('load'); break;
       case 'place': { A.play('place', e.n); break; }
       case 'filled': { const q = L.bays[P[e.i].id], b = { x: q.x + q.fx * .4, z: q.z + q.fz * .4 }; world.burst(b.x, 1.3, b.z + .4, 0x9ff0c0, 8, 1.2); break; }
-      case 'miss': A.play('miss'); hud.bubble(e.id, e.sub != null ? `${P[e.i].name} 없네, ${P[e.sub].name} 살까` : `${P[e.i].name} 없네…`, 'bad'); if (e.back) hud.say(`${U.j(P[e.i].name, '은', '는')} 창고에 ${e.back}묶음 있어요. 매대를 누르면 채워요.`); break;
+      case 'miss': A.play('miss'); if (!e.ask) hud.bubble(e.id, e.sub != null ? `${P[e.i].name} 없네, ${P[e.sub].name} 살까` : `${P[e.i].name} 없네…`, 'bad'); if (e.back) hud.say(`${U.j(P[e.i].name, '은', '는')} 창고에 ${e.back}묶음 있어요. 매대를 누르면 채워요.`); break;
       case 'scan': A.play('scan'); if (e.hit) { const q = L.bays[P[e.i].id], b = { x: q.x + q.fx * .4, z: q.z + q.fz * .4 }; A.play('hit'); world.burst(b.x, 1.6, b.z + .3, 0xf6c445, 22, 2.4); hud.pop('hit', `발주 적중! ${P[e.i].name} ${U.swon(e.won)}`, b.x, 1.7, b.z + .3, 2.3); } break;
       case 'paid': { const x = c ? c.x : L.counter.pay.x; A.play('coin', e.combo); hud.bump(); hud.pop('', U.swon(e.sum) + (e.combo >= 3 ? `<small>${e.combo}명 연속 만족</small>` : ''), x, 1.6, L.counter.pay.z); world.burst(L.counter.x1, 1.1, L.counter.pay.z, 0xf6c445, 10, 1.6); if (e.combo && e.combo % 5 === 0) world.cheer = world.time + 1.2; break; }
       case 'lost': A.play('lost'); world.shake = .5; hud.pop('lost', e.why === 'queue' ? '기다리다 갔어요' : '길 건너로 가요', c ? c.x : L.door.x, 1.9, c ? c.z : 3, 2.1); break;
       case 'found': { const q = L.bays[P[e.i].id], b = { x: q.x + q.fx * .4, z: q.z + q.fz * .4 }; learn('ghost'); A.play('found'); world.burst(b.x, 1.4, b.z + .4, 0xffffff, 26, 2.6); hud.found(P[e.i], e.before, e.real); break; }
+      case 'helped': hud.bubble(e.id, `${P[e.i].name} 좋네요`, 'cross'); break;
+      case 'fetched': A.play('hit'); hud.bubble(e.id, '여기 있네요', 'cross'); break;
+      case 'take': if (e.rec && c) { A.play('hit'); hud.pop('hit', `권해서 ${U.swon(gain(P[e.i]))}`, c.x, 1.9, c.z, 2); } break;
+      case 'cleaned': A.play('place', 6); world.burst(e.x, .2, e.z, 0xffffff, 12, 1); break;
       case 'countOk': hud.bubble('m', `장부대로 ${e.real}묶음`); break;
       case 'disc': { const q = L.bays[P[e.i].id], b = { x: q.x + q.fx * .4, z: q.z + q.fz * .4 }; A.play('buy'); world.burst(b.x, 1.7, b.z + .3, 0xf6c445, 14, 1.8); hud.say(`${P[e.i].name}에 30% 할인 스티커를 붙였어요.`); break; }
       case 'close': A.play('bell'); hud.say('문을 닫았어요. 남은 손님까지 계산해요.'); break;
@@ -67,12 +71,15 @@ function events() {
 function coach() {
   let t = '', g = null; const m = sim.manager, idle = !m.cur || m.cur.type !== 'shelf', ex = sim.expiring().filter(i => sim.inv[i].shelf.length >= DISC_MIN);
   const gh = P.find(p => !sim.inv[p.i].shelf.length && !sim.inv[p.i].back.length && sim.book(p.i) > 0);
-  if (!tut.fill && (!world.tk || world.tk.t > 3)) { const f = P.filter(p => sim.inv[p.i].back.length).sort((a, b) => sim.inv[a.i].shelf.length - sim.inv[b.i].shelf.length)[0]; if (f) { g = f.i; t = '라면·음료는 창고에 있어요. <em>매대를 누르면</em> 점장이 채워요.'; } }
+  if (sim.autoOn) { if (!tut.disc && ex.length && sim.t > DISC_T) t = '오늘까지만 팔아요. 많이 남은 것만 <em>할인</em>해요.'; hud.coach(t); return null; }
+  if (!tut.fill && (!world.tk || world.tk.t > 3)) { const f = P.filter(p => sim.inv[p.i].back.length).sort((a, b) => sim.inv[a.i].shelf.length - sim.inv[b.i].shelf.length)[0]; if (f) { g = f.i; t = '새로 온 상자예요. <em>매대를 누르면</em> 점장이 올려요.'; } }
   else if (tut.fill && !tut.open && sim.phase === 'prep' && !sim.toFill.length && idle) t = '다 채웠어요. 이제 <em>문을 열어요</em>.';
   else if (tut.fill && !tut.queue && sim.phase === 'prep') t = '여러 매대를 <em>차례로 눌러</em> 두면 순서대로 채워요.';
   else if (tut.fill && !tut.pay && !sim.up.alba && sim.phase === 'open' && sim.day === 0 && sim.t < 11 * 60) t = '손이 비면 점장이 알아서 계산해요. 급하면 <em>계산대를 눌러요</em>.';
   else if (!tut.ghost && gh && idle) { g = gh.i; t = `장부엔 ${sim.book(gh.i)}묶음인데 매대가 비었어요. <em>눌러서 세어 보세요</em>.`; }
   else if (!tut.disc && ex.length && sim.t > DISC_T) t = '오늘까지만 팔아요. 많이 남은 것만 <em>할인</em>해요.';
+  else if (!tut.help && sim.phase === 'open' && sim.customers.some(c => c.ask)) t = '망설이는 손님은 <em>말풍선을 눌러</em> 도와줘요. 하나 더 팔려요.';
+  else if (!tut.clean && sim.mess.length) t = '바닥이 더러워졌어요. <em>빗자루를 누르면</em> 치워요.';
   if (tut.fill && !tut.queue && sim.phase === 'open') learn('queue'); if (!tut.pay && sim.t > 11 * 60) learn('pay');
   hud.coach(t); return g;
 }

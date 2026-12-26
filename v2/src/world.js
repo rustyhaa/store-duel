@@ -80,6 +80,8 @@ export class World {
     s.fog = new THREE.Fog(0xffffff, 40, 110);
     this.buildLights(); this.buildSky(); this.buildStreet(); this.buildWet(); this.buildStore(); this.buildFixtures(); this.buildRival(); this.buildVehicles(); this.buildWeather(); this.buildFx(); this.bakeAll();
     this.people = new Map(); this.pass = [];
+    // 바닥 얼룩: 물기(푸른빛)와 흘린 것(갈색)
+    this.dirt = [0, 1, 2, 3].map(() => { const g = new THREE.Group(), m = new THREE.MeshStandardMaterial({ color: 0x6f8fae, roughness: .15, transparent: true, opacity: .55, depthWrite: false }); for (const [x, z, r] of [[0, 0, .3], [.26, .1, .17], [-.2, .18, .14], [.05, -.27, .12]]) g.add(mesh(new THREE.CircleGeometry(r, 20), m, x, .012, z, { rx: -Math.PI / 2, cast: false })); g.userData.m = m; g.visible = false; s.add(g); return g; });
     this.manager = person(MANAGER); s.add(this.manager);
     this.camPos = V(-5, 2.4, 19); this.camAt = V(5, 2.2, 2); this.camFov = 34; this.zoom = 1; this.pan = V(0, 0, 0); this.shake = 0; this.lift = 0; this.liftT = 0;
     this.cam.position.copy(this.camPos); this.setQuality(q);
@@ -393,7 +395,7 @@ export class World {
     this.neon.visible = s.up.sign; this.streaks[this.streaks.length - 1].visible = true;
     // 점장
     const ids = [...new Set(m.carry.map(g => P[g.i].id))], cart = s.up.cart && ids.length > 0;
-    if (this.mode === 'play') { this.place(M, m, dt); animate(M, live || dt * .3, { moving: m.moving, speed: 1.25, pose: m.state === 'fill' ? 'fill' : m.state === 'count' ? 'count' : m.state === 'load' ? 'fill' : ids.length ? 'carry' : m.cur && m.cur.type === 'counter' && s.regs.m ? 'scan' : this.cheer > this.time ? 'happy' : 'idle' }); this.hold(M, cart ? [] : ids, true); }
+    if (this.mode === 'play') { this.place(M, m, dt); animate(M, live || dt * .3, { moving: m.moving, speed: 1.25, pose: m.state === 'clean' ? 'fill' : m.state === 'help' ? 'scan' : m.state === 'fill' ? 'fill' : m.state === 'count' ? 'count' : m.state === 'load' ? 'fill' : ids.length ? 'carry' : m.cur && m.cur.type === 'counter' && s.regs.m ? 'scan' : this.cheer > this.time ? 'happy' : 'idle' }); this.hold(M, cart ? [] : ids, true); }
     else if (this.mode === 'night') { M.position.set(L.counter.staff.x, 0, L.counter.staff.z); M.rotation.y = 1.2; animate(M, dt, { pose: 'scan' }); this.hold(M, [], true); }
     this.cart.visible = cart && this.mode === 'play'; if (cart) { const a = M.rotation.y; this.cart.position.set(m.x + Math.sin(a) * .62, 0, m.z + Math.cos(a) * .62); this.cart.rotation.y = a; const key = ids.join(); if (this.cart.userData.key !== key) { this.cart.userData.key = key; (this.cart.userData.b || []).forEach(b => this.cart.remove(b)); this.cart.userData.b = ids.map((id, k) => { const b = boxMesh(id, .9); b.position.set(0, .25 + k * .3, 0); this.cart.add(b); return b; }); } }
     // 손님
@@ -401,6 +403,7 @@ export class World {
       this.place(g, c, dt); const out = c.z > 4.7 || c.x > 7.2; g.userData.umb.visible = this.w === 'rain' && out; animate(g, live || dt * .3, { moving: c.moving && simDt > 0, pose: c.got.length || g.userData.bagged ? 'carry' : g.userData.umb.visible ? 'idle' : c.state === 'gone' && c.mood === 0 ? 'sad' : 'idle' }); if (g.userData.umb.visible) g.userData.aR.rotation.x = -2.2; if (c.happy != null && !g.userData.bagged) g.userData.bagged = c.sum ? c.items || ['snack'] : null; this.hold(g, c.got.length ? c.got.map(q => P[q.i].id) : []); }
     for (const [id, g] of this.people) if (!seen.has(id)) { drop(g); this.people.delete(id); }
     { const C = L.counter, gx = (C.gate[0] + C.gate[1]) / 2, hit = o => o && Math.hypot(o.x - gx, o.z - C.z0 - .25) < .75 && o.moving; this.gateO = lerp(this.gateO, this.mode === 'play' && hit(m) ? 1 : 0, Math.min(1, dt * 10)); this.gate.rotation.y = this.gateO * 1.5; }
+    this.dirt.forEach((g, k) => { const q = this.mode === 'play' && s.mess[k]; g.visible = !!q; if (q) { g.position.set(q.x, 0, q.z); g.userData.m.color.setHex(q.wet ? 0x5f86ad : 0x7a5638); g.userData.m.roughness = q.wet ? .08 : .6; } });
     // 자동문
     let near = M.position.distanceTo(V(DX, 0, 4.5)) < 1.4; for (const c of s.customers) if (Math.abs(c.x - DX) < .8 && Math.abs(c.z - 4.6) < 1.7) near = true; this.doorO = lerp(this.doorO, near ? 1 : 0, Math.min(1, dt * 8)); this.doors.forEach(d => { d.position.x = DX + d.userData.k * (.43 + this.doorO * .74); });
     // 가는 길 표시
